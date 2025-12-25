@@ -13,6 +13,9 @@ struct file {
 #define minor(dev)  ((dev) & 0xFFFF)
 #define	mkdev(m,n)  ((uint)((m)<<16| (n)))
 
+// Forward declaration for mount structure
+struct mount;
+
 // in-memory copy of an inode
 struct inode {
   uint dev;           // Device number
@@ -27,6 +30,9 @@ struct inode {
   short nlink;
   uint size;
   uint addrs[NDIRECT+1];
+  
+  // VFS fields
+  struct mount* mount;   // mount point this inode belongs to
 };
 
 // map major device number to device functions.

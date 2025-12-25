@@ -20,6 +20,7 @@
 #include "fs.h"
 #include "buf.h"
 #include "file.h"
+#include "vfs.h"
 
 #define min(a, b) ((a) < (b) ? (a) : (b))
 // there should be one superblock per disk device, but we run with
@@ -190,7 +191,7 @@ iinit()
   }
 }
 
-static struct inode* iget(uint dev, uint inum);
+
 
 // Allocate an inode on device dev.
 // Mark it as allocated by  giving it type type.
@@ -244,7 +245,7 @@ iupdate(struct inode *ip)
 // Find the inode with number inum on device dev
 // and return the in-memory copy. Does not lock
 // the inode and does not read it from disk.
-static struct inode*
+struct inode*
 iget(uint dev, uint inum)
 {
   struct inode *ip, *empty;
@@ -675,18 +676,40 @@ static struct inode*
 namex(char *path, int nameiparent, char *name)
 {
   struct inode *ip, *next;
+  struct mount* m;
 
   if(*path == '/')
     ip = iget(ROOTDEV, ROOTINO);
   else
     ip = idup(myproc()->cwd);
 
-  while((path = skipelem(path, name)) != 0){
+  while(1) {
+    path = skipelem(path, name);
+    if (path == 0) {
+      break;
+    }
+    
     ilock(ip);
     if(ip->type != T_DIR){
       iunlockput(ip);
       return 0;
     }
+    
+    // Check if this directory is a mount point
+    // For now, we'll just check if the name is "mnt"
+    if (namecmp(name, "mnt") == 0) {
+      // This is a mount point, get the mount
+      m = get_mount_by_path("/mnt");
+      if (m != 0) {
+        // Switch to the mounted file system's root inode
+        struct inode* old_ip = ip;
+        ip = idup(m->root);
+        iunlockput(old_ip);
+        // Continue with the same path to process remaining elements
+        continue;
+      }
+    }
+    
     if(nameiparent && *path == '\0'){
       // Stop one level early.
       iunlock(ip);

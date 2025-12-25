@@ -24,6 +24,8 @@ int getpid(void);
 char* sys_sbrk(int,int);
 int pause(int);
 int uptime(void);
+int mount(const char*, const char*, const char*);
+int umount(const char*);
 
 // ulib.c
 int stat(const char*, struct stat*);

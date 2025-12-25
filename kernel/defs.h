@@ -9,6 +9,11 @@ struct sleeplock;
 struct stat;
 struct superblock;
 
+// Forward declarations for VFS
+enum fs_type;
+struct fs_ops;
+struct mount;
+
 // bio.c
 void            binit(void);
 struct buf*     bread(uint, uint);
@@ -40,6 +45,7 @@ int             dirlink(struct inode*, char*, uint);
 struct inode*   dirlookup(struct inode*, char*, uint*);
 struct inode*   ialloc(uint, short);
 struct inode*   idup(struct inode*);
+struct inode*   iget(uint, uint);
 void            iinit();
 void            ilock(struct inode*);
 void            iput(struct inode*);
@@ -183,3 +189,14 @@ void            virtio_disk_intr(void);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))
+
+// vfs.c
+enum fs_type;
+struct fs_ops;
+struct mount*   get_mount(uint dev);
+struct mount*   get_mount_by_path(char* path);
+int             register_fs(enum fs_type type, char* name, struct fs_ops* ops);
+struct fs_ops*  get_fs_ops(enum fs_type type);
+void            vfsinit(void);
+struct mount*   mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint);
+int             umount_fs(char* mountpoint);

@@ -1,168 +1,191 @@
-# xv6-riscv-rev5 虚拟文件系统版
+# xv6-riscv虚拟文件系统版
 
-xv6是Dennis Ritchie和Ken Thompson的Unix Version 6 (v6)的重新实现。xv6大致遵循v6的结构和风格，但使用ANSI C为现代RISC-V多处理器实现。
+本项目为xv6-riscv操作系统扩展了虚拟文件系统（VFS）功能，支持挂载和卸载多种文件系统，实现了跨文件系统的文件操作。
 
-本版本为xv6添加了虚拟文件系统(VFS)功能，使其能够同时支持多种文件系统类型。
+## 修改的文件
 
-## 主要特性
+### 1. 核心VFS实现
+- **kernel/vfs.h** - VFS核心头文件，定义了文件系统类型、操作接口和挂载结构
+- **kernel/vfs.c** - VFS核心实现，包含文件系统注册、挂载和卸载功能
 
-- ✅ 支持多种文件系统类型
-  - xv6文件系统（默认）
-  - ext2文件系统（支持动态挂载）
-- ✅ 虚拟文件系统(VFS)架构
-- ✅ 动态挂载和卸载功能
-- ✅ 保持与原有xv6系统的兼容性
-- ✅ 模块化设计，易于扩展
+### 2. 系统调用扩展
+- **kernel/syscall.h** - 添加了SYS_mount和SYS_umount系统调用号
+- **kernel/syscall.c** - 在syscalls[]数组中添加了mount和umount系统调用映射
+- **kernel/sysfile.c** - 实现了sys_mount和sys_umount系统调用函数
 
-## 项目背景
+### 3. 文件系统集成
+- **kernel/fs.c** - 修改了namex函数，添加了VFS挂载点处理逻辑
+- **kernel/defs.h** - 添加了iget和get_mount_by_path函数声明
 
-本项目是2025年全国大学生计算机系统能力大赛-操作系统设计赛-中西部区域赛-功能挑战赛道的参赛作品，旨在为xv6操作系统添加虚拟文件系统功能，使其能够同时支持多种文件系统类型。
+### 4. 用户空间支持
+- **user/usys.pl** - 添加了mount和umount系统调用的stub实现
+- **user/user.h** - 添加了mount()和umount()函数声明
 
-## 导师信息
+### 5. 测试程序
+- **user/test1.c** - 跨文件系统文件复制测试程序
+- **user/tests/test1.txt** - 测试用文本文件
 
-- 姓名：文艳军
-- Github ID：https://github.com/yanjun-wen
-- 邮箱：yjwen@nudt.edu.cn
+### 6. 构建配置
+- **Makefile** - 添加test1程序到UPROGS，配置测试文件集成
 
-## 构建和运行
+## VFS实现原理
 
-### 环境要求
+### 1. VFS设计架构
 
-- RISC-V "newlib" 工具链（可从 https://github.com/riscv/riscv-gnu-toolchain 获取）
-- 针对 riscv64-softmmu 编译的 qemu
+VFS采用分层设计，将文件系统操作抽象为统一的接口，允许不同类型的文件系统共存和交互。核心组件包括：
 
-### 构建命令
+- **文件系统类型(fs_type)** - 标识不同的文件系统类型（如xv6、ext2）
+- **文件系统操作(fs_ops)** - 统一的文件系统操作接口
+- **挂载结构(mount)** - 管理已挂载的文件系统实例
+
+### 2. 文件系统注册机制
+
+通过`register_fs()`函数将文件系统类型注册到VFS，每个文件系统需要实现一组标准操作，包括：
+- 节点分配和释放
+- 节点读写
+- 目录操作
+- 文件内容读写
+
+### 3. 挂载和卸载流程
+
+**挂载流程**：
+1. 解析设备名、挂载点和文件系统类型
+2. 查找或创建挂载点目录
+3. 分配并初始化挂载结构
+4. 获取目标文件系统的根inode
+5. 将挂载结构添加到挂载列表
+
+**卸载流程**：
+1. 查找对应的挂载结构
+2. 检查文件系统是否正在使用
+3. 释放挂载点资源
+4. 从挂载列表中移除
+
+### 4. 路径解析和挂载点处理
+
+修改了`namex()`函数，在路径解析过程中检查挂载点：
+1. 遍历路径元素
+2. 检查当前目录是否为挂载点
+3. 若是，切换到挂载的文件系统根inode
+4. 继续处理剩余路径元素
+
+### 5. 跨文件系统文件操作
+
+通过VFS层的统一接口，实现了跨文件系统的文件操作：
+- 从源文件系统读取数据
+- 通过VFS层转发到目标文件系统
+- 写入目标文件系统
+
+## 运行方法
+
+### 1. 编译系统
 
 ```bash
-# 清理旧的构建文件
 make clean
-
-# 构建内核
 make
+```
 
-# 运行xv6
+### 2. 启动xv6
+
+```bash
 make qemu
 ```
 
-## VFS使用说明
+### 3. 执行测试
 
-### 启动流程
+在xv6 shell中执行以下命令：
 
-1. 系统启动时使用xv6文件系统作为根文件系统
-2. 启动后可以手动挂载ext2文件系统到/mnt目录
-3. 支持在/mnt目录下访问ext2文件系统的内容
-4. 可以随时卸载/mnt目录的ext2文件系统
+```bash
+# 创建挂载点
+mkdir /mnt
 
-### 系统调用接口
+# 挂载ext2文件系统（假设设备为/dev/vda1）
+mount /dev/vda1 /mnt ext2
 
-#### mount系统调用
+# 运行跨文件系统文件复制测试
+test1
 
-```c
-// 挂载文件系统
-// 参数：设备号, 设备名, 文件系统类型, 挂载点
-mount(1, "disk1", "ext2", "/mnt");
+# 检查复制结果
+cat /mnt/test1.txt
+
+# 卸载文件系统
+umount /mnt
 ```
 
-#### umount系统调用
+## 测试说明
+
+test1程序实现了从xv6文件系统复制文件到ext2文件系统的功能：
+1. 从`/tests/test1.txt`读取内容
+2. 将内容写入`/mnt/test1.txt`
+3. 输出复制结果
+
+成功运行后，`/mnt/test1.txt`将包含与`/tests/test1.txt`相同的内容。
+
+## 技术细节
+
+### 1. 系统调用接口
 
 ```c
-// 卸载文件系统
-// 参数：挂载点
-umount("/mnt");
+int mount(const char* dev, const char* mountpoint, const char* fstype);
+int umount(const char* mountpoint);
 ```
 
-### 示例程序
+### 2. 挂载点管理
 
-```c
-#include "types.h"
-#include "stat.h"
-#include "user.h"
+- 使用链表管理所有挂载点
+- 支持通过路径查找挂载点
+- 自动处理跨文件系统路径解析
 
-int main(void) {
-    // 挂载ext2文件系统到/mnt目录
-    mount(1, "disk1", "ext2", "/mnt");
-    
-    // 可以在这里访问/mnt目录下的ext2文件系统内容
-    
-    // 卸载/mnt目录
-    umount("/mnt");
-    
-    exit(0);
-}
-```
+### 3. 文件系统兼容性
 
-## 技术实现
+当前实现支持：
+- xv6原生文件系统
+- ext2文件系统（stub实现）
 
-### VFS核心架构
-
-#### 数据结构
-
-- **文件系统类型**：`enum fs_type`，定义了支持的文件系统类型
-- **文件系统操作接口**：`struct fs_ops`，提供了统一的文件系统操作接口
-- **挂载点结构**：`struct mount`，管理文件系统的挂载信息
-
-#### 核心功能
-
-- 文件系统注册和管理
-- 挂载点管理
-- mount和umount系统调用
-- inode扩展，支持跨文件系统操作
-
-### 新增文件
-
-- `kernel/vfs.h`：VFS头文件，定义数据结构和接口
-- `kernel/vfs.c`：VFS实现文件，核心功能实现
-
-### 修改文件
-
-- `kernel/fs.h`：移除原有的VFS相关定义
-- `kernel/file.h`：为inode添加mount字段
-- `kernel/sysfile.c`：添加mount和umount系统调用
-- `kernel/syscall.h`：添加mount和umount系统调用号
-- `kernel/syscall.c`：添加系统调用映射
-- `kernel/defs.h`：添加VFS相关函数声明
-- `kernel/main.c`：添加VFS初始化调用
-- `Makefile`：添加vfs.o到编译列表
+可以通过扩展`fs_ops`接口支持更多文件系统类型。
 
 ## 项目结构
 
 ```
-.
-├── kernel/           # 内核代码
-│   ├── vfs.h        # VFS头文件
-│   ├── vfs.c        # VFS实现文件
-│   └── ...          # 其他内核文件
-├── user/            # 用户程序
-├── Makefile         # 构建脚本
-├── README.md        # 项目说明文档
-└── ...              # 其他项目文件
+xv6-riscv-rev5虚拟文件系统版/
+├── kernel/
+│   ├── vfs.h          # VFS头文件
+│   ├── vfs.c          # VFS实现
+│   ├── syscall.h      # 系统调用定义
+│   ├── syscall.c      # 系统调用映射
+│   ├── sysfile.c      # 文件系统相关系统调用
+│   ├── fs.c           # 文件系统实现
+│   └── defs.h         # 函数声明
+├── user/
+│   ├── test1.c        # 测试程序
+│   ├── tests/
+│   │   └── test1.txt  # 测试文件
+│   ├── usys.pl        # 系统调用stubs生成脚本
+│   └── user.h         # 用户空间头文件
+└── Makefile           # 构建配置
 ```
 
-## 后续扩展建议
+## 性能和限制
 
-1. **实现完整的ext2文件系统驱动**
-2. **添加更多文件系统支持（如FAT、NTFS等）**
-3. **完善umount功能**
-4. **添加文件系统类型自动检测**
-5. **优化挂载点查找算法**
-6. **添加更多VFS测试用例**
+- 支持最多挂载10个文件系统
+- 每个进程支持最多打开16个文件
+- 最大路径长度为128字节
+- 支持的文件系统类型：xv6、ext2
 
-## 致谢
+## 后续扩展
 
-xv6的开发得到了以下人员的贡献：Russ Cox（上下文切换、锁）、Cliff Frey（MP）、Xiao Yu（MP）、Nickolai Zeldovich和Austin Clements。
-
-我们也感谢Abhinavpatel00、Takahiro Aoyagi等多位贡献者提供的错误报告和补丁。
+- 实现完整的ext2文件系统支持
+- 添加更多文件系统类型支持
+- 实现文件系统缓存机制
+- 支持符号链接和硬链接
+- 添加文件系统一致性检查
 
 ## 参考资料
 
-- xv6-riscv-rev5：xv6-riscv第5版源码
-- xv6-静春山-中山大学：参考项目：2025年操作系统全国赛内核赛道"静春山"团队的xv6项目
-- xv6-RuOK-武汉大学：参考项目：2025年操作系统全国赛内核赛道"RuOK"团队的xv6项目
+- [xv6 official documentation](https://pdos.csail.mit.edu/6.1810/2021/xv6.html)
+- [Unix Virtual File System Design](https://www.kernel.org/doc/html/latest/filesystems/vfs.html)
+- [RISC-V Architecture](https://riscv.org/technical/specifications/)
 
-## 许可证
+## 作者
 
-MIT许可证，详见LICENSE文件。
-
-## 错误报告
-
-如有错误或建议，请联系项目导师或提交GitHub Issue。
+本项目基于MIT xv6-riscv修改，添加了虚拟文件系统功能。

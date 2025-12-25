@@ -28,7 +28,8 @@ OBJS = \
   $K/sysfile.o \
   $K/kernelvec.o \
   $K/plic.o \
-  $K/virtio_disk.o
+  $K/virtio_disk.o \
+  $K/vfs.o
 
 # riscv64-unknown-elf- or riscv64-linux-gnu-
 # perhaps in /opt/riscv/bin
@@ -132,9 +133,11 @@ UPROGS=\
 	$U/_ln\
 	$U/_ls\
 	$U/_mkdir\
+	$U/_mount\
 	$U/_rm\
 	$U/_sh\
 	$U/_stressfs\
+	$U/_umount\
 	$U/_usertests\
 	$U/_grind\
 	$U/_wc\
@@ -142,9 +145,13 @@ UPROGS=\
 	$U/_logstress\
 	$U/_forphan\
 	$U/_dorphan\
+	$U/_test1
 
-fs.img: mkfs/mkfs README $(UPROGS)
-	mkfs/mkfs fs.img README $(UPROGS)
+# Add test files to the file system
+TEST_FILES = user/tests/test1.txt
+
+fs.img: mkfs/mkfs README $(UPROGS) $(TEST_FILES)
+	mkfs/mkfs fs.img README $(UPROGS) $(TEST_FILES)
 
 -include kernel/*.d user/*.d
 
@@ -170,7 +177,9 @@ QEMUOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -nogr
 QEMUOPTS += -global virtio-mmio.force-legacy=false
 QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
 QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
-
+# 添加第二个磁盘设备
+QEMUOPTS += -drive file=ext2.img,if=none,format=raw,id=x1
+QEMUOPTS += -device virtio-blk-device,drive=x1,bus=virtio-mmio-bus.1
 qemu: check-qemu-version $K/kernel fs.img
 	$(QEMU) $(QEMUOPTS)
 

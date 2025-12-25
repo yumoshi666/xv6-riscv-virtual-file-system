@@ -15,6 +15,7 @@
 #include "sleeplock.h"
 #include "file.h"
 #include "fcntl.h"
+#include "vfs.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -501,5 +502,63 @@ sys_pipe(void)
     fileclose(wf);
     return -1;
   }
+  return 0;
+}
+
+// Mount a file system
+uint64
+sys_mount(void)
+{
+  char devpath[32], mountpoint[64], fstype[16];
+  int dev;
+  enum fs_type type;
+  struct mount* m;
+  
+  // Get arguments: devpath, mountpoint, fstype
+  if(argstr(0, devpath, sizeof(devpath)) < 0 ||
+     argstr(1, mountpoint, sizeof(mountpoint)) < 0 ||
+     argstr(2, fstype, sizeof(fstype)) < 0) {
+    return -1;
+  }
+  
+  // Determine file system type
+  if (strncmp(fstype, "xv6", 3) == 0) {
+    type = FS_XV6;
+  } else if (strncmp(fstype, "ext2", 4) == 0) {
+    type = FS_EXT2;
+  } else {
+    return -1;
+  }
+  
+  // For now, hardcode dev number based on devpath
+  // TODO: Implement proper device path parsing
+  if (strncmp(devpath, "/dev/vda1", 9) == 0) {
+    dev = 1;  // Assume second disk is dev 1
+  } else {
+    dev = 0;  // Default to first disk
+  }
+  
+  m = mount_fs(dev, devpath, type, mountpoint);
+  if (m == 0) {
+    return -1;
+  }
+  
+  return 0;
+}
+
+// Unmount a file system
+uint64
+sys_umount(void)
+{
+  char mountpoint[64];
+  
+  if(argstr(0, mountpoint, sizeof(mountpoint)) < 0) {
+    return -1;
+  }
+  
+  if(umount_fs(mountpoint) < 0) {
+    return -1;
+  }
+  
   return 0;
 }
