@@ -172,6 +172,81 @@ xv6-riscv-rev5虚拟文件系统版/
 - 最大路径长度为128字节
 - 支持的文件系统类型：xv6、ext2
 
+## Git仓库操作
+
+### 1. 配置Git用户信息
+
+```bash
+git config --global user.name "小试牛刀队"
+git config --global user.email "t202510486998162@eduxiji.net"
+```
+
+### 2. 克隆项目到本地
+
+```bash
+git clone https://gitlab.eduxiji.net/T202510486486998162/project3006612-358647.git
+cd project3006612-358647
+```
+
+### 3. 推送到GitLab仓库（首次上传）
+
+如果项目已经在本地，需要推送到新的GitLab仓库：
+
+```bash
+# 配置Git用户信息
+git config --global user.name "小试牛刀队"
+git config --global user.email "t202510486998162@eduxiji.net"
+
+# 添加GitLab远程仓库
+git remote add origin https://gitlab.eduxiji.net/T202510486998162/project3006612-358647.git
+
+# 推送到GitLab
+git push -u origin main
+```
+
+### 4. 常用Git命令
+
+```bash
+# 查看当前状态
+git status
+
+# 添加所有修改
+git add .
+
+# 提交修改
+git commit -m "提交说明"
+
+# 推送到远程仓库
+git push origin main
+
+# 拉取最新代码
+git pull origin main
+
+# 查看提交历史
+git log --oneline
+
+# 创建新分支
+git branch feature-branch
+
+# 切换分支
+git checkout feature-branch
+
+# 合并分支
+git merge feature-branch
+```
+
+### 5. GitHub/Gitee备份
+
+项目同时备份在Gitee：
+
+```bash
+# 添加Gitee远程仓库
+git remote add gitee git@gitee.com:yu-moshi/xv6-virtual-file-system.git
+
+# 推送到Gitee
+git push gitee main
+```
+
 ## 后续扩展
 
 - 实现完整的ext2文件系统支持
