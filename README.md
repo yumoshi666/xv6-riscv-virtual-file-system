@@ -102,11 +102,17 @@ mkdir /mnt
 # 挂载ext2文件系统（假设设备为/dev/vda1）
 mount /dev/vda1 /mnt ext2
 
-# 运行跨文件系统文件复制测试
+# 运行跨文件系统文件复制测试1
 test1
 
-# 检查复制结果
+# 检查test1复制结果
 cat /mnt/test1.txt
+
+# 运行跨文件系统文件复制测试2（更详细的测试）
+test2
+
+# 检查test2复制结果
+cat /mnt/hello.c
 
 # 卸载文件系统
 umount /mnt
@@ -114,12 +120,51 @@ umount /mnt
 
 ## 测试说明
 
-test1程序实现了从xv6文件系统复制文件到ext2文件系统的功能：
+### test1 - 基础跨文件系统复制测试
+
+test1程序实现了从xv6文件系统复制文件到ext2文件系统的基础功能：
 1. 从`/tests/test1.txt`读取内容
 2. 将内容写入`/mnt/test1.txt`
 3. 输出复制结果
 
 成功运行后，`/mnt/test1.txt`将包含与`/tests/test1.txt`相同的内容。
+
+### test2 - 详细跨文件系统复制测试
+
+test2程序是一个更详细的跨文件系统复制测试，包含评分机制和完整的验证流程：
+1. 从xv6文件系统读取`hello.c`文件
+2. 将内容写入ext2文件系统的`/mnt/hello.c`
+3. 验证复制结果的正确性
+4. 输出详细的测试评分
+
+**测试评分标准**：
+- 1分：成功打开源文件
+- 1分：成功创建目标文件
+- 3分：成功复制数据
+- 1分：成功打开复制后的文件
+- 1分：成功读取复制后的文件
+- **总分**：7分
+
+**预期输出**：
+```
+--------- test2: begin... ---------------------{
+将从 xv6 文件系统复制文件到 EXT2 文件系统
+
+✓ 文件复制成功！
+
+验证复制结果:
+✓ 复制成功！文件内容: 
+#include "kernel/types.h"
+#include "user/user.h"
+void main () {
+  printf ("Hello, world!\n");
+}
+
+现在您可以用以下命令查看复制的文件:
+cat /mnt/hello.c
+test_cross_fs_copy(): succeed (score: 7)
+--------- test2: finished (total score: 7)----}
+```
 
 ## 技术细节
 
@@ -157,9 +202,11 @@ xv6-riscv-rev5虚拟文件系统版/
 │   ├── fs.c           # 文件系统实现
 │   └── defs.h         # 函数声明
 ├── user/
-│   ├── test1.c        # 测试程序
+│   ├── test1.c        # 基础跨文件系统复制测试
+│   ├── test2.c        # 详细跨文件系统复制测试（带评分机制）
+│   ├── hello.c        # 测试用源文件
 │   ├── tests/
-│   │   └── test1.txt  # 测试文件
+│   │   └── test1.txt  # 测试用文本文件
 │   ├── usys.pl        # 系统调用stubs生成脚本
 │   └── user.h         # 用户空间头文件
 └── Makefile           # 构建配置
