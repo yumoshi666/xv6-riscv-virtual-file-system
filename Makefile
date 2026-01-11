@@ -145,10 +145,11 @@ UPROGS=\
 	$U/_logstress\
 	$U/_forphan\
 	$U/_dorphan\
-	$U/_test1
+	$U/_test1\
+	$U/_test2
 
 # Add test files to the file system
-TEST_FILES = user/tests/test1.txt
+TEST_FILES = user/tests/test1.txt user/hello.c
 
 fs.img: mkfs/mkfs README $(UPROGS) $(TEST_FILES)
 	mkfs/mkfs fs.img README $(UPROGS) $(TEST_FILES)
