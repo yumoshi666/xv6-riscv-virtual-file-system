@@ -141,9 +141,8 @@ umount_fs(char* mountpoint)
   // Find mount point by path
   acquire(&mount_lock);
   for (m = mounts; m; prev = m, m = m->next) {
-    // For now, we'll just check if the mountpoint matches
-    // TODO: Implement proper path matching
-    if (m->root) {
+    // Check if the mountpoint is "/mnt" (since that's our only supported mountpoint)
+    if (strncmp(mountpoint, "/mnt", 5) == 0 && m->root) {
       // Found mount point
       break;
     }

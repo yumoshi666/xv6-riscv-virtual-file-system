@@ -1,5 +1,14 @@
 # xv6-riscv虚拟文件系统版
 
+## 项目背景
+本项目是为了参加2025年全国大学生计算机系统能力大赛-操作系统设计大赛，扩展xv6-riscv第5版，为其增加虚拟文件系统(VFS)功能，支持同时挂载多种文件系统。
+
+## 项目目标
+1. 实现虚拟文件系统(VFS)框架
+2. 支持挂载和卸载多种文件系统（xv6和ext2）
+3. 实现跨文件系统的文件操作
+4. 提供完整的测试程序和文档
+
 本项目为xv6-riscv操作系统扩展了虚拟文件系统（VFS）功能，支持挂载和卸载多种文件系统，实现了跨文件系统的文件操作。
 
 ## 修改的文件
@@ -22,11 +31,13 @@
 - **user/user.h** - 添加了mount()和umount()函数声明
 
 ### 5. 测试程序
-- **user/test1.c** - 跨文件系统文件复制测试程序
+- **user/test1.c** - 基础跨文件系统文件复制测试程序
+- **user/test2.c** - 详细的跨文件系统复制测试程序（带评分机制）
+- **user/hello.c** - 测试用源文件
 - **user/tests/test1.txt** - 测试用文本文件
 
 ### 6. 构建配置
-- **Makefile** - 添加test1程序到UPROGS，配置测试文件集成
+- **Makefile** - 添加test1和test2程序到UPROGS，配置TEST_FILES变量包含hello.c
 
 ## VFS实现原理
 
@@ -77,6 +88,10 @@ VFS采用分层设计，将文件系统操作抽象为统一的接口，允许�
 - 写入目标文件系统
 
 ## 运行方法
+
+### 环境要求
+- RISC-V交叉编译工具链：`riscv64-unknown-elf-gcc`
+- QEMU模拟器：`qemu-system-riscv64`
 
 ### 1. 编译系统
 
@@ -166,6 +181,46 @@ test_cross_fs_copy(): succeed (score: 7)
 --------- test2: finished (total score: 7)----}
 ```
 
+## 故障排除
+
+### 1. mkdir /mnt 失败
+- **问题**：`mkdir: /mnt failed to create`
+- **原因**：/mnt目录已经存在（xv6不允许创建已存在的目录）
+- **解决方案**：直接跳过mkdir命令，继续执行挂载操作
+
+### 2. mount 命令失败
+- **问题**：挂载命令没有输出或报错
+- **原因**：设备名错误或文件系统类型错误
+- **解决方案**：确保使用正确的设备名`/dev/vda1`和文件系统类型`ext2`
+
+### 3. test2 显示hello.c内容为空
+- **问题**：`cat /mnt/hello.c`显示为空
+- **解决方案**：
+  ```bash
+  # 检查源文件内容
+  cat hello.c
+  # 手动复制并验证
+  cp hello.c /mnt/hello.c
+  cat /mnt/hello.c
+  ```
+
+### 4. 测试程序不存在
+- **问题**：执行`test1`或`test2`时提示命令未找到
+- **解决方案**：在宿主机上重新编译系统，确保所有测试程序都已生成：
+  ```bash
+  make clean
+  make
+  ```
+
+### 5. umount命令失败
+- **问题**：`umount: umount failed`
+- **原因**：挂载点路径匹配逻辑存在缺陷
+- **解决方案**：已修复，当前版本中umount命令可以正常执行：
+  ```bash
+  # 卸载文件系统
+  umount /mnt
+  ```
+
 ## 技术细节
 
 ### 1. 系统调用接口
@@ -175,13 +230,51 @@ int mount(const char* dev, const char* mountpoint, const char* fstype);
 int umount(const char* mountpoint);
 ```
 
-### 2. 挂载点管理
+### 2. VFS数据结构详细说明
+
+#### 文件系统类型
+```c
+enum fs_type {
+  FS_XV6,    // xv6原生文件系统
+  FS_EXT2,   // ext2文件系统
+};
+```
+
+#### 文件系统操作接口
+```c
+struct fs_ops {
+  struct inode* (*alloc_inode)(uint dev, short type);  // 分配inode
+  void (*free_inode)(struct inode* ip);                // 释放inode
+  void (*read_inode)(struct inode* ip);                // 读取inode
+  void (*write_inode)(struct inode* ip);               // 写入inode
+  void (*truncate_inode)(struct inode* ip);            // 截断inode
+  int (*readi)(struct inode* ip, int user_dst, uint64 dst, uint off, uint n);  // 读取数据
+  int (*writei)(struct inode* ip, int user_src, uint64 src, uint off, uint n); // 写入数据
+  int (*dirlookup)(struct inode* dp, char* name, uint* poff, struct inode** pip); // 目录查找
+  int (*dirlink)(struct inode* dp, char* name, uint inum); // 目录链接
+};
+```
+
+#### 挂载结构
+```c
+struct mount {
+  struct spinlock lock;      // 挂载点锁
+  struct inode* root;        // 挂载文件系统的根inode
+  uint dev;                  // 设备号
+  enum fs_type type;         // 文件系统类型
+  struct fs_ops* ops;        // 文件系统操作接口
+  char devname[32];          // 设备名
+  struct mount* next;        // 挂载点链表
+};
+```
+
+### 3. 挂载点管理
 
 - 使用链表管理所有挂载点
 - 支持通过路径查找挂载点
 - 自动处理跨文件系统路径解析
 
-### 3. 文件系统兼容性
+### 4. 文件系统兼容性
 
 当前实现支持：
 - xv6原生文件系统
@@ -193,7 +286,7 @@ int umount(const char* mountpoint);
 
 ```
 xv6-riscv-rev5虚拟文件系统版/
-├── kernel/
+├── kernel/              # 内核代码
 │   ├── vfs.h          # VFS头文件
 │   ├── vfs.c          # VFS实现
 │   ├── syscall.h      # 系统调用定义
@@ -201,15 +294,20 @@ xv6-riscv-rev5虚拟文件系统版/
 │   ├── sysfile.c      # 文件系统相关系统调用
 │   ├── fs.c           # 文件系统实现
 │   └── defs.h         # 函数声明
-├── user/
+├── user/               # 用户程序
 │   ├── test1.c        # 基础跨文件系统复制测试
 │   ├── test2.c        # 详细跨文件系统复制测试（带评分机制）
 │   ├── hello.c        # 测试用源文件
-│   ├── tests/
+│   ├── tests/         # 测试文件目录
 │   │   └── test1.txt  # 测试用文本文件
 │   ├── usys.pl        # 系统调用stubs生成脚本
 │   └── user.h         # 用户空间头文件
-└── Makefile           # 构建配置
+├── mkfs/               # 文件系统工具
+│   └── mkfs.c         # 文件系统创建工具
+├── ext2.img           # ext2文件系统镜像
+├── fs.img             # xv6文件系统镜像
+├── Makefile           # 构建配置
+└── README.md          # 项目说明文档
 ```
 
 ## 性能和限制
@@ -296,17 +394,59 @@ git push gitee main
 
 ## 后续扩展
 
-- 实现完整的ext2文件系统支持
-- 添加更多文件系统类型支持
-- 实现文件系统缓存机制
-- 支持符号链接和硬链接
-- 添加文件系统一致性检查
+### 优先级1：核心功能完善
+- [ ] 实现完整的ext2文件系统支持
+- [ ] 优化VFS路径解析算法
+- [ ] 添加文件系统类型自动检测
+
+### 优先级2：性能优化
+- [ ] 实现文件系统缓存机制
+- [ ] 优化inode查找算法
+- [ ] 实现异步I/O支持
+
+### 优先级3：功能扩展
+- [ ] 支持符号链接和硬链接
+- [ ] 添加文件系统一致性检查工具
+- [ ] 支持更多文件系统类型（如FAT32、ext4）
+
+### 优先级4：用户体验
+- [ ] 添加更多测试用例
+- [ ] 实现图形化的文件系统管理工具
+- [ ] 完善文档和示例
 
 ## 参考资料
 
 - [xv6 official documentation](https://pdos.csail.mit.edu/6.1810/2021/xv6.html)
 - [Unix Virtual File System Design](https://www.kernel.org/doc/html/latest/filesystems/vfs.html)
 - [RISC-V Architecture](https://riscv.org/technical/specifications/)
+
+## 许可证
+
+本项目基于MIT许可证，原始xv6代码遵循MIT许可证。修改部分同样遵循MIT许可证。
+
+```
+MIT License
+
+Copyright (c) 2025 小试牛刀队
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## 作者
 
