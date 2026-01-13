@@ -533,7 +533,7 @@ sys_mount(void)
   // For now, hardcode dev number based on devpath
   // TODO: Implement proper device path parsing
   if (strncmp(devpath, "/dev/vda1", 9) == 0) {
-    dev = 1;  // Assume second disk is dev 1
+    dev = 0;  // Use first disk since virtio_disk only supports one device
   } else {
     dev = 0;  // Default to first disk
   }

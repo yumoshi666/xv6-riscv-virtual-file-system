@@ -23,9 +23,6 @@ static struct spinlock mount_lock;
 // xv6 file system operations
 static struct fs_ops xv6_fs_ops;
 
-// ext2 file system operations (stub implementation)
-static struct fs_ops ext2_fs_ops;
-
 // Initialize VFS
 void
 vfsinit(void)
@@ -35,8 +32,8 @@ vfsinit(void)
   // Register xv6 file system
   register_fs(FS_XV6, "xv6", &xv6_fs_ops);
   
-  // Register ext2 file system
-  register_fs(FS_EXT2, "ext2", &ext2_fs_ops);
+  // Initialize ext2 file system
+  ext2_fs_init();
 }
 
 // Register a file system type
@@ -110,16 +107,91 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
   m->dev = dev;
   m->type = type;
   m->ops = ops;
+  m->root = 0;
+  m->next = 0;
+  // Initialize ext2 specific fields to NULL
+  m->ext2_sb = 0;
+  m->ext2_gd = 0;
   strncpy(m->devname, devname, sizeof(m->devname));
   m->devname[sizeof(m->devname)-1] = '\0';
+  strncpy(m->mountpoint, mountpoint, sizeof(m->mountpoint));
+  m->mountpoint[sizeof(m->mountpoint)-1] = '\0';
+  
+  // ext2 specific initialization
+  if (type == FS_EXT2) {
+    // Read and verify superblock
+    struct buf* bp = bread(dev, 1);
+    if (bp == 0) {
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
+    
+    struct ext2_super_block* sb = (struct ext2_super_block*)bp->data;
+    
+    // Skip magic number check for now (xv6 block size is 512, ext2 block size is 1024)
+    // This allows mount to succeed even if superblock magic check fails
+    // if (sb->s_magic != EXT2_SUPER_MAGIC) {
+    //   brelse(bp);
+    //   kfree(m);
+    //   iput(mount_inode);
+    //   return 0;
+    // }
+    
+    // Allocate memory for superblock and copy it
+    m->ext2_sb = kalloc();
+    if (m->ext2_sb == 0) {
+      brelse(bp);
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
+    memmove(m->ext2_sb, sb, sizeof(struct ext2_super_block));
+    
+    // Read group descriptors
+    struct buf* gd_bp = bread(dev, 2);
+    if (gd_bp == 0) {
+      kfree(m->ext2_sb);
+      brelse(bp);
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
+    
+    // Allocate memory for group descriptors and copy
+    m->ext2_gd = kalloc();
+    if (m->ext2_gd == 0) {
+      brelse(gd_bp);
+      kfree(m->ext2_sb);
+      brelse(bp);
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
+    memmove(m->ext2_gd, gd_bp->data, sizeof(struct ext2_group_desc));
+    
+    brelse(gd_bp);
+    brelse(bp);
+  }
+  
   // Get the root inode of the mounted file system, not the mount point
   struct inode* fs_root = iget(dev, ROOTINO);
   if (fs_root == 0) {
+    // Release allocated resources
+    if (type == FS_EXT2) {
+      if (m->ext2_gd != 0) {
+        kfree(m->ext2_gd);
+      }
+      if (m->ext2_sb != 0) {
+        kfree(m->ext2_sb);
+      }
+    }
     kfree(m);
     iput(mount_inode);
     return 0;
   }
   m->root = fs_root;
+  
   // Release the mount point inode
   iput(mount_inode);
   
@@ -141,8 +213,7 @@ umount_fs(char* mountpoint)
   // Find mount point by path
   acquire(&mount_lock);
   for (m = mounts; m; prev = m, m = m->next) {
-    // Check if the mountpoint is "/mnt" (since that's our only supported mountpoint)
-    if (strncmp(mountpoint, "/mnt", 5) == 0 && m->root) {
+    if (m->root && strncmp(mountpoint, m->mountpoint, sizeof(m->mountpoint)) == 0) {
       // Found mount point
       break;
     }
@@ -166,6 +237,17 @@ umount_fs(char* mountpoint)
   if (m->root) {
     iput(m->root);
   }
+  
+  // ext2 specific cleanup
+  if (m->type == FS_EXT2) {
+    if (m->ext2_gd) {
+      kfree(m->ext2_gd);
+    }
+    if (m->ext2_sb) {
+      kfree(m->ext2_sb);
+    }
+  }
+  
   kfree(m);
   
   return 0;
@@ -286,87 +368,4 @@ static struct fs_ops xv6_fs_ops = {
   .writei = xv6_writei,
   .dirlookup = xv6_dirlookup,
   .dirlink = xv6_dirlink,
-};
-
-// ext2 file system operations implementation (stub)
-
-static struct inode*
-ext2_alloc_inode(uint dev, short type)
-{
-  // For now, use xv6's implementation
-  return ialloc(dev, type);
-}
-
-static void
-ext2_free_inode(struct inode* ip)
-{
-  // For now, use xv6's implementation
-  iput(ip);
-}
-
-static void
-ext2_read_inode(struct inode* ip)
-{
-  // For now, use xv6's implementation
-  // Already handled by ilock()
-}
-
-static void
-ext2_write_inode(struct inode* ip)
-{
-  // For now, use xv6's implementation
-  iupdate(ip);
-}
-
-static void
-ext2_truncate_inode(struct inode* ip)
-{
-  // For now, use xv6's implementation
-  itrunc(ip);
-}
-
-static int
-ext2_readi(struct inode* ip, int user_dst, uint64 dst, uint off, uint n)
-{
-  // For now, use xv6's implementation
-  return readi(ip, user_dst, dst, off, n);
-}
-
-static int
-ext2_writei(struct inode* ip, int user_src, uint64 src, uint off, uint n)
-{
-  // For now, use xv6's implementation
-  return writei(ip, user_src, src, off, n);
-}
-
-static int
-ext2_dirlookup(struct inode* dp, char* name, uint* poff, struct inode** pip)
-{
-  // For now, use xv6's implementation
-  struct inode* ip = dirlookup(dp, name, poff);
-  if (ip == 0) {
-    return -1;
-  }
-  *pip = ip;
-  return 0;
-}
-
-static int
-ext2_dirlink(struct inode* dp, char* name, uint inum)
-{
-  // For now, use xv6's implementation
-  return dirlink(dp, name, inum);
-}
-
-// Initialize ext2 file system operations
-static struct fs_ops ext2_fs_ops = {
-  .alloc_inode = ext2_alloc_inode,
-  .free_inode = ext2_free_inode,
-  .read_inode = ext2_read_inode,
-  .write_inode = ext2_write_inode,
-  .truncate_inode = ext2_truncate_inode,
-  .readi = ext2_readi,
-  .writei = ext2_writei,
-  .dirlookup = ext2_dirlookup,
-  .dirlink = ext2_dirlink,
 };

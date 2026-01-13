@@ -4,12 +4,14 @@
 #define VFS_H
 
 #include "types.h"
+#include "ext2.h"
 
 // Forward declarations
 struct inode;
 struct file;
 struct spinlock;
 struct sleeplock;
+struct buf;
 
 // File system types
 enum fs_type {
@@ -38,7 +40,11 @@ struct mount {
   enum fs_type type;         // file system type
   struct fs_ops* ops;        // file system operations
   char devname[32];          // device name
+  char mountpoint[64];       // mount point path
   struct mount* next;        // next mount point
+  // ext2 specific fields
+  struct ext2_super_block* ext2_sb;  // ext2 super block
+  struct ext2_group_desc* ext2_gd;    // ext2 group descriptors
 };
 
 // File system type registration

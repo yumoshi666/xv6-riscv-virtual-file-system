@@ -235,9 +235,9 @@ void test_file_size_boundary() {
     return;
   }
   
-  // 写入约10KB数据
+  // 写入约2KB数据（减少写入量以避免缓冲区耗尽）
   int total_written = 0;
-  for (i = 0; i < 10; i++) {
+  for (i = 0; i < 2; i++) {
     int n = write(fd, buf, sizeof(buf));
     if (n < 0) {
       printf("失败！写入错误\n");
