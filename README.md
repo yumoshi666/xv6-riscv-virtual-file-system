@@ -38,7 +38,7 @@
 - **user/tests/test1.txt** - 测试用文本文件
 
 ### 6. 构建配置
-- **Makefile** - 添加test1和test2程序到UPROGS，配置TEST_FILES变量包含hello.c
+- **Makefile** - 添加test1、test2和test3程序到UPROGS，配置TEST_FILES变量包含hello.c
 
 ## VFS实现原理
 
