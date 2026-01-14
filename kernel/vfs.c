@@ -119,24 +119,25 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
   
   // ext2 specific initialization
   if (type == FS_EXT2) {
-    // Read and verify superblock
-    struct buf* bp = bread(dev, 1);
+    // Read ext2 superblock with proper block size handling
+    // ext2 superblock is at offset 1024 bytes, which is block 2 in xv6 (512-byte blocks)
+    struct buf* bp = bread(dev, 2);
     if (bp == 0) {
       kfree(m);
       iput(mount_inode);
       return 0;
     }
     
+    // ext2 superblock starts at the beginning of this xv6 block
     struct ext2_super_block* sb = (struct ext2_super_block*)bp->data;
     
-    // Skip magic number check for now (xv6 block size is 512, ext2 block size is 1024)
-    // This allows mount to succeed even if superblock magic check fails
-    // if (sb->s_magic != EXT2_SUPER_MAGIC) {
-    //   brelse(bp);
-    //   kfree(m);
-    //   iput(mount_inode);
-    //   return 0;
-    // }
+    // Verify ext2 magic number
+    if (sb->s_magic != EXT2_SUPER_MAGIC) {
+      brelse(bp);
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
     
     // Allocate memory for superblock and copy it
     m->ext2_sb = kalloc();
@@ -149,7 +150,9 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
     memmove(m->ext2_sb, sb, sizeof(struct ext2_super_block));
     
     // Read group descriptors
-    struct buf* gd_bp = bread(dev, 2);
+    // ext2 group descriptors start after the superblock. Since superblock is 1024 bytes (2 xv6 blocks),
+    // group descriptors start at block 4 in xv6 (512-byte blocks)
+    struct buf* gd_bp = bread(dev, 4);
     if (gd_bp == 0) {
       kfree(m->ext2_sb);
       brelse(bp);
