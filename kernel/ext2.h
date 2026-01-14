@@ -17,7 +17,9 @@ struct mount;    // mount point structure
 #define EXT2_SUPER_MAGIC       0xEF53          // ext2 file system magic number
 #define EXT2_MIN_BLOCK_SIZE    1024            // minimum block size in bytes
 #define EXT2_SUPER_BLOCK_OFFSET 1024           // offset of super block in bytes
-#define EXT2_INODES_PER_BLOCK  (512 / sizeof(struct ext2_inode))  // number of inodes per block
+// On-disk ext2 inode size is 128 bytes for classic ext2
+#define EXT2_DISK_INODE_SIZE   128
+#define EXT2_INODES_PER_BLOCK  (EXT2_MIN_BLOCK_SIZE / EXT2_DISK_INODE_SIZE)  // number of inodes per block
 
 // -------------------------- ext2 Structures -------------------------- //
 
@@ -41,7 +43,7 @@ struct ext2_super_block {
   uint16 s_max_mnt_count;        // maximum number of mounts before checking
   uint16 s_magic;                // magic number (EXT2_SUPER_MAGIC)
   // ... other fields omitted for simplicity
-};
+} __attribute__((packed));        // ensure no padding
 
 // ext2 block group descriptor
 // Contains metadata about a block group
@@ -54,9 +56,9 @@ struct ext2_group_desc {
   uint16 bg_used_dirs_count;     // number of directories in this group
   uint16 bg_pad;                 // padding to make the structure size a multiple of 4
   uint32 bg_reserved[3];         // reserved fields
-};
+} __attribute__((packed));        // ensure no padding
 
-// ext2 inode structure
+// ext2 inode structure (on-disk format, 128 bytes)
 // Contains metadata about a file or directory
 struct ext2_inode {
   uint16 i_mode;                 // file type and permissions
@@ -70,9 +72,21 @@ struct ext2_inode {
   uint16 i_links_count;          // number of hard links to this inode
   uint32 i_blocks;               // number of blocks allocated to this inode
   uint32 i_flags;                // file flags
-  // ... other fields omitted for simplicity
-  uint32 i_block[15];            // block pointers (12 direct, 1 indirect, 1 double indirect, 1 triple indirect)
-};
+  uint32 i_osd1;                 // OS specific data 1
+  uint32 i_block[12];            // direct block pointers
+  uint32 i_block_indirect;       // single indirect block pointer
+  uint32 i_block_dindirect;      // double indirect block pointer
+  uint32 i_block_tindirect;      // triple indirect block pointer
+  uint32 i_generation;           // file generation number
+  uint32 i_file_acl;             // file ACL
+  uint32 i_dir_acl;              // directory ACL
+  uint32 i_faddr;                // fragment address
+  uint8  i_osd2[12];             // OS specific data 2
+} __attribute__((packed));        // ensure no padding
+
+// The ext2_inode structure must be exactly 128 bytes
+// This is ensured by the __attribute__((packed)) and careful field layout
+// sizeof(struct ext2_inode) should be exactly EXT2_DISK_INODE_SIZE (128 bytes)
 
 // ext2 directory entry structure
 // Represents an entry in a directory
@@ -122,7 +136,7 @@ struct ext2_super_block* ext2_get_superblock(uint dev);
  * @param block_no pointer to store the block number containing the inode
  * @param block_off pointer to store the offset within the block
  */
-void ext2_calc_inode_loc(uint inum, struct ext2_super_block* sb, 
+void ext2_calc_inode_loc(uint dev, uint inum, struct ext2_super_block* sb, 
                           uint* group_no, uint* group_inum, uint* block_no, uint* block_off);
 
 /**
@@ -162,7 +176,7 @@ struct ext2_dir_entry* ext2_read_dir_entry(struct buf* bp, uint* offset, uint* r
  * @param name name of the file or directory to find
  * @return pointer to the directory entry, or 0 if not found
  */
-struct ext2_dir_entry* ext2_find_dir_entry(struct inode* dp, char* name);
+int ext2_find_inum(struct inode* dp, char* name, uint* inum);
 
 /**
  * Add a directory entry

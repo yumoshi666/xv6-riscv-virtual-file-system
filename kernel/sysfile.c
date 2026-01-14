@@ -263,7 +263,14 @@ create(char *path, short type, short major, short minor)
     return 0;
   }
 
-  if((ip = ialloc(dp->dev, type)) == 0){
+  // Allocate inode via filesystem ops if mounted
+  struct mount* m = get_mount(dp->dev);
+  if (m && m->ops && m->ops->alloc_inode) {
+    ip = m->ops->alloc_inode(dp->dev, type);
+  } else {
+    ip = ialloc(dp->dev, type);
+  }
+  if(ip == 0){
     iunlockput(dp);
     return 0;
   }
@@ -272,7 +279,11 @@ create(char *path, short type, short major, short minor)
   ip->major = major;
   ip->minor = minor;
   ip->nlink = 1;
-  iupdate(ip);
+  // Persist inode via filesystem ops if any
+  if (m && m->ops && m->ops->write_inode)
+    m->ops->write_inode(ip);
+  else
+    iupdate(ip);
 
   if(type == T_DIR){  // Create . and .. entries.
     // No ip->nlink++ for ".": avoid cyclic ref count.
@@ -283,9 +294,14 @@ create(char *path, short type, short major, short minor)
   if(dirlink(dp, name, ip->inum) < 0)
     goto fail;
 
-  if(type == T_DIR){
-    // now that success is guaranteed:
-    dp->nlink++;  // for ".."
+  // Write the directory inode back to disk
+  if (m && m->ops && m->ops->write_inode) {
+    m->ops->write_inode(dp);
+  } else {
+    if(type == T_DIR){
+      // now that success is guaranteed:
+      dp->nlink++;  // for ".."
+    }
     iupdate(dp);
   }
 
@@ -296,7 +312,10 @@ create(char *path, short type, short major, short minor)
  fail:
   // something went wrong. de-allocate ip.
   ip->nlink = 0;
-  iupdate(ip);
+  if (m && m->ops && m->ops->write_inode)
+    m->ops->write_inode(ip);
+  else
+    iupdate(ip);
   iunlockput(ip);
   iunlockput(dp);
   return 0;
@@ -530,12 +549,16 @@ sys_mount(void)
     return -1;
   }
   
-  // For now, hardcode dev number based on devpath
-  // TODO: Implement proper device path parsing
+  // 简单设备路径解析：映射 /dev/vda, /dev/vdb 及其分区到设备号
+  // 约定：vda -> 0 号设备；vdb -> 1 号设备。分区目前不解析偏移，仅识别设备号。
+  // 示例：/dev/vda, /dev/vda1, /dev/vdb, /dev/vdb1
   if (strncmp(devpath, "/dev/vda1", 9) == 0) {
-    dev = 0;  // Use first disk since virtio_disk only supports one device
+    dev = 1;  // Map /dev/vda1 to second virtio disk (ext2.img)
+  } else if (strncmp(devpath, "/dev/vdb", 8) == 0) {
+    dev = 1;
   } else {
-    dev = 0;  // Default to first disk
+    // 默认回落到 0 号设备
+    dev = 0;
   }
   
   m = mount_fs(dev, devpath, type, mountpoint);
@@ -555,10 +578,11 @@ sys_umount(void)
   if(argstr(0, mountpoint, sizeof(mountpoint)) < 0) {
     return -1;
   }
-  
-  if(umount_fs(mountpoint) < 0) {
+  begin_op();
+  int r = umount_fs(mountpoint);
+  end_op();
+  if (r < 0)
     return -1;
-  }
-  
+
   return 0;
 }

@@ -119,25 +119,44 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
   
   // ext2 specific initialization
   if (type == FS_EXT2) {
-    // Read ext2 superblock with proper block size handling
-    // ext2 superblock is at offset 1024 bytes, which is block 2 in xv6 (512-byte blocks)
-    struct buf* bp = bread(dev, 2);
+    struct buf* bp = 0;
+    struct ext2_super_block* sb = 0;
+    
+    // Try reading superblock from block 0 first (for block size >= 2048 bytes)
+    bp = bread(dev, 0);
     if (bp == 0) {
       kfree(m);
       iput(mount_inode);
       return 0;
     }
     
-    // ext2 superblock starts at the beginning of this xv6 block
-    struct ext2_super_block* sb = (struct ext2_super_block*)bp->data;
+    sb = (struct ext2_super_block*)bp->data;
     
-    // Verify ext2 magic number
+    // If not a valid superblock, try block 1 (for 1024-byte block size)
     if (sb->s_magic != EXT2_SUPER_MAGIC) {
       brelse(bp);
-      kfree(m);
-      iput(mount_inode);
-      return 0;
+      bp = bread(dev, 1);
+      if (bp == 0) {
+        kfree(m);
+        iput(mount_inode);
+        return 0;
+      }
+      sb = (struct ext2_super_block*)bp->data;
+      
+      if (sb->s_magic != EXT2_SUPER_MAGIC) {
+        brelse(bp);
+        kfree(m);
+        iput(mount_inode);
+        return 0;
+      }
     }
+    
+    // Print superblock information for debugging
+    printf("ext2: s_magic=0x%x\n", sb->s_magic);
+    printf("ext2: s_inodes_per_group=%d, s_blocks_per_group=%d\n", 
+           sb->s_inodes_per_group, sb->s_blocks_per_group);
+    printf("ext2: s_first_data_block=%d, s_log_block_size=%d\n", 
+           sb->s_first_data_block, sb->s_log_block_size);
     
     // Allocate memory for superblock and copy it
     m->ext2_sb = kalloc();
@@ -147,12 +166,25 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
       iput(mount_inode);
       return 0;
     }
+    // Only copy the first 128 bytes of the superblock (the critical part)
     memmove(m->ext2_sb, sb, sizeof(struct ext2_super_block));
     
+    // Calculate the block size
+    uint block_size = 1024 << sb->s_log_block_size;
+    
+    // Calculate the location of group descriptors
+    // Group descriptors follow the superblock
+    uint gdt_block;
+    if (block_size == 1024) {
+      // For 1024-byte block size, superblock is in block 1, so group descriptors start at block 2
+      gdt_block = 2;
+    } else {
+      // For larger block sizes, superblock is in block 0, so group descriptors start at block 1
+      gdt_block = 1;
+    }
+    
     // Read group descriptors
-    // ext2 group descriptors start after the superblock. Since superblock is 1024 bytes (2 xv6 blocks),
-    // group descriptors start at block 4 in xv6 (512-byte blocks)
-    struct buf* gd_bp = bread(dev, 4);
+    struct buf* gd_bp = bread(dev, gdt_block);
     if (gd_bp == 0) {
       kfree(m->ext2_sb);
       brelse(bp);
@@ -171,14 +203,26 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
       iput(mount_inode);
       return 0;
     }
+    
+    // Only copy the first group descriptor (we only support group 0 for simplicity)
     memmove(m->ext2_gd, gd_bp->data, sizeof(struct ext2_group_desc));
+    
+    // Print group descriptor information for debugging
+    printf("ext2: bg_block_bitmap=%d, bg_inode_bitmap=%d, bg_inode_table=%d\n", 
+           m->ext2_gd->bg_block_bitmap, m->ext2_gd->bg_inode_bitmap, m->ext2_gd->bg_inode_table);
     
     brelse(gd_bp);
     brelse(bp);
   }
   
   // Get the root inode of the mounted file system, not the mount point
-  struct inode* fs_root = iget(dev, ROOTINO);
+  // For ext2, the root inode number is 2; for xv6 it's ROOTINO (1).
+  struct inode* fs_root = 0;
+  if (type == FS_EXT2) {
+    fs_root = iget(dev, 2);
+  } else {
+    fs_root = iget(dev, ROOTINO);
+  }
   if (fs_root == 0) {
     // Release allocated resources
     if (type == FS_EXT2) {

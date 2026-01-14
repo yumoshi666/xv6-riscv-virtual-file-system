@@ -303,18 +303,34 @@ ilock(struct inode *ip)
   acquiresleep(&ip->lock);
 
   if(ip->valid == 0){
-    bp = bread(ip->dev, IBLOCK(ip->inum, sb));
-    dip = (struct dinode*)bp->data + ip->inum%IPB;
-    ip->type = dip->type;
-    ip->major = dip->major;
-    ip->minor = dip->minor;
-    ip->nlink = dip->nlink;
-    ip->size = dip->size;
-    memmove(ip->addrs, dip->addrs, sizeof(ip->addrs));
-    brelse(bp);
-    ip->valid = 1;
-    if(ip->type == 0)
-      panic("ilock: no type");
+    // If this inode belongs to a mounted non-xv6 filesystem (e.g., ext2),
+    // delegate inode load to that filesystem's read_inode to avoid interpreting
+    // on-disk format as xv6 dinode.
+    struct mount* m = get_mount(ip->dev);
+    printf("ilock: ip->dev=%d, ip->inum=%d, get_mount returns %p\n", ip->dev, ip->inum, m);
+    if (m && m->type == FS_EXT2 && m->ops && m->ops->read_inode) {
+      printf("ilock: using ext2_read_inode for dev=%d, inum=%d\n", ip->dev, ip->inum);
+      m->ops->read_inode(ip);
+      ip->valid = 1;
+      printf("ilock: after ext2_read_inode, ip->type=%d\n", ip->type);
+      if(ip->type == 0)
+        panic("ilock: no type");
+    } else {
+      printf("ilock: using xv6 inode loading for dev=%d, inum=%d\n", ip->dev, ip->inum);
+      bp = bread(ip->dev, IBLOCK(ip->inum, sb));
+      dip = (struct dinode*)bp->data + ip->inum%IPB;
+      ip->type = dip->type;
+      ip->major = dip->major;
+      ip->minor = dip->minor;
+      ip->nlink = dip->nlink;
+      ip->size = dip->size;
+      memmove(ip->addrs, dip->addrs, sizeof(ip->addrs));
+      brelse(bp);
+      ip->valid = 1;
+      printf("ilock: after xv6 loading, ip->type=%d\n", ip->type);
+      if(ip->type == 0)
+        panic("ilock: no type");
+    }
   }
 }
 
@@ -557,7 +573,13 @@ writei(struct inode *ip, int user_src, uint64 src, uint off, uint n)
   // write the i-node back to disk even if the size didn't change
   // because the loop above might have called bmap() and added a new
   // block to ip->addrs[].
-  iupdate(ip);
+  // Check if this is an ext2 inode, use ext2_write_inode if so
+  struct mount* mount_ptr = get_mount(ip->dev);
+  if (mount_ptr && mount_ptr->ops && mount_ptr->ops->write_inode) {
+    mount_ptr->ops->write_inode(ip);
+  } else {
+    iupdate(ip);
+  }
 
   return tot;
 }
@@ -577,6 +599,15 @@ dirlookup(struct inode *dp, char *name, uint *poff)
 {
   uint off, inum;
   struct dirent de;
+  // Delegate to mounted filesystem if applicable (e.g., ext2)
+  struct mount* m = get_mount(dp->dev);
+  if (m && m->ops && m->ops->dirlookup) {
+    struct inode* ip = 0;
+    if (m->ops->dirlookup(dp, name, poff, &ip) == 0) {
+      return ip;
+    }
+    return 0;
+  }
 
   if(dp->type != T_DIR)
     panic("dirlookup not DIR");
@@ -606,6 +637,12 @@ dirlink(struct inode *dp, char *name, uint inum)
   int off;
   struct dirent de;
   struct inode *ip;
+
+  // Delegate to mounted filesystem if applicable (e.g., ext2)
+  struct mount* m = get_mount(dp->dev);
+  if (m && m->ops && m->ops->dirlink) {
+    return m->ops->dirlink(dp, name, inum);
+  }
 
   // Check that name is not present.
   if((ip = dirlookup(dp, name, 0)) != 0){
@@ -675,7 +712,7 @@ skipelem(char *path, char *name)
 static struct inode*
 namex(char *path, int nameiparent, char *name)
 {
-  struct inode *ip, *next;
+  struct inode *ip;
   struct mount* m;
 
   if(*path == '/')
@@ -684,8 +721,8 @@ namex(char *path, int nameiparent, char *name)
     ip = idup(myproc()->cwd);
 
   while(1) {
-    path = skipelem(path, name);
-    if (path == 0) {
+    char* next_path = skipelem(path, name);
+    if (next_path == 0) {
       break;
     }
     
@@ -695,8 +732,7 @@ namex(char *path, int nameiparent, char *name)
       return 0;
     }
     
-    // Check if this directory is a mount point
-    // For now, we'll just check if the name is "mnt"
+    // Check if this directory entry is a mount point
     if (namecmp(name, "mnt") == 0) {
       // This is a mount point, get the mount
       m = get_mount_by_path("/mnt");
@@ -705,22 +741,41 @@ namex(char *path, int nameiparent, char *name)
         struct inode* old_ip = ip;
         ip = idup(m->root);
         iunlockput(old_ip);
-        // Continue with the same path to process remaining elements
+        
+        // If we're looking for the parent directory and there's more path, we need to return the mount root
+        if (nameiparent && *next_path != '\0') {
+          // We've found the parent directory (/mnt), now process the remaining path to get the final name
+          char final_name[DIRSIZ];
+          skipelem(next_path, final_name);
+          // Set the name to the final component and return the mount root
+          memmove(name, final_name, DIRSIZ);
+          return ip;
+        }
+        
+        // Update path for next iteration
+        path = next_path;
         continue;
       }
     }
     
-    if(nameiparent && *path == '\0'){
-      // Stop one level early.
+    // Check if we need to stop at the parent directory
+    if(nameiparent && *next_path == '\0'){
+      // Stop one level early, we've found the parent directory
       iunlock(ip);
       return ip;
     }
+    
+    // Look up the next directory entry
+    struct inode* next;
     if((next = dirlookup(ip, name, 0)) == 0){
       iunlockput(ip);
       return 0;
     }
     iunlockput(ip);
     ip = next;
+    
+    // Update path for next iteration
+    path = next_path;
   }
   if(nameiparent){
     iput(ip);

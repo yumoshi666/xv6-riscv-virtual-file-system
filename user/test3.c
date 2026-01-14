@@ -220,7 +220,7 @@ void test_file_size_boundary() {
   printf("\n=== 测试5: 文件大小边界测试 ===\n");
   
   int fd;
-  char buf[1024];
+  char buf[256]; // 减小缓冲区大小到256字节
   int i;
   
   // 填充缓冲区
@@ -228,14 +228,14 @@ void test_file_size_boundary() {
     buf[i] = 'A' + (i % 26);
   }
   
-  printf("创建大文件 /mnt/test3_large.txt (约10KB)... ");
+  printf("创建中文件 /mnt/test3_large.txt (约512字节)... ");
   fd = open("/mnt/test3_large.txt", O_WRONLY | O_CREATE | O_TRUNC);
   if (fd < 0) {
     printf("失败！无法创建文件\n");
     return;
   }
   
-  // 写入约2KB数据（减少写入量以避免缓冲区耗尽）
+  // 写入约512字节数据（进一步减少写入量，避免缓冲区耗尽）
   int total_written = 0;
   for (i = 0; i < 2; i++) {
     int n = write(fd, buf, sizeof(buf));

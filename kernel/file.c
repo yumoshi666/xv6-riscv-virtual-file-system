@@ -12,6 +12,7 @@
 #include "file.h"
 #include "stat.h"
 #include "proc.h"
+#include "vfs.h"
 
 struct devsw devsw[NDEV];
 struct {
@@ -119,7 +120,13 @@ fileread(struct file *f, uint64 addr, int n)
     r = devsw[f->major].read(1, addr, n);
   } else if(f->type == FD_INODE){
     ilock(f->ip);
-    if((r = readi(f->ip, 1, addr, f->off, n)) > 0)
+    // Route to filesystem-specific read if mounted
+    struct mount* m = get_mount(f->ip->dev);
+    if (m && m->ops && m->ops->readi)
+      r = m->ops->readi(f->ip, 1, addr, f->off, n);
+    else
+      r = readi(f->ip, 1, addr, f->off, n);
+    if(r > 0)
       f->off += r;
     iunlock(f->ip);
   } else {
@@ -159,7 +166,13 @@ filewrite(struct file *f, uint64 addr, int n)
 
       begin_op();
       ilock(f->ip);
-      if ((r = writei(f->ip, 1, addr + i, f->off, n1)) > 0)
+      // Route to filesystem-specific write if mounted
+      struct mount* m = get_mount(f->ip->dev);
+      if (m && m->ops && m->ops->writei)
+        r = m->ops->writei(f->ip, 1, addr + i, f->off, n1);
+      else
+        r = writei(f->ip, 1, addr + i, f->off, n1);
+      if (r > 0)
         f->off += r;
       iunlock(f->ip);
       end_op();
