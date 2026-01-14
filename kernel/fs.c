@@ -307,16 +307,16 @@ ilock(struct inode *ip)
     // delegate inode load to that filesystem's read_inode to avoid interpreting
     // on-disk format as xv6 dinode.
     struct mount* m = get_mount(ip->dev);
-    printf("ilock: ip->dev=%d, ip->inum=%d, get_mount returns %p\n", ip->dev, ip->inum, m);
+    // printf("ilock: ip->dev=%d, ip->inum=%d, get_mount returns %p\n", ip->dev, ip->inum, m);
     if (m && m->type == FS_EXT2 && m->ops && m->ops->read_inode) {
-      printf("ilock: using ext2_read_inode for dev=%d, inum=%d\n", ip->dev, ip->inum);
+      // printf("ilock: using ext2_read_inode for dev=%d, inum=%d\n", ip->dev, ip->inum);
       m->ops->read_inode(ip);
       ip->valid = 1;
-      printf("ilock: after ext2_read_inode, ip->type=%d\n", ip->type);
+      // printf("ilock: after ext2_read_inode, ip->type=%d\n", ip->type);
       if(ip->type == 0)
         panic("ilock: no type");
     } else {
-      printf("ilock: using xv6 inode loading for dev=%d, inum=%d\n", ip->dev, ip->inum);
+      // printf("ilock: using xv6 inode loading for dev=%d, inum=%d\n", ip->dev, ip->inum);
       bp = bread(ip->dev, IBLOCK(ip->inum, sb));
       dip = (struct dinode*)bp->data + ip->inum%IPB;
       ip->type = dip->type;
@@ -327,7 +327,7 @@ ilock(struct inode *ip)
       memmove(ip->addrs, dip->addrs, sizeof(ip->addrs));
       brelse(bp);
       ip->valid = 1;
-      printf("ilock: after xv6 loading, ip->type=%d\n", ip->type);
+      // printf("ilock: after xv6 loading, ip->type=%d\n", ip->type);
       if(ip->type == 0)
         panic("ilock: no type");
     }
@@ -365,9 +365,22 @@ iput(struct inode *ip)
 
     release(&itable.lock);
 
-    itrunc(ip);
-    ip->type = 0;
-    iupdate(ip);
+    // Check if this inode belongs to a mounted non-xv6 filesystem (e.g., ext2)
+    struct mount* m = get_mount(ip->dev);
+    if (m && m->type == FS_EXT2 && m->ops && m->ops->truncate_inode) {
+      // Use filesystem-specific truncate_inode function
+      m->ops->truncate_inode(ip);
+      ip->type = 0;
+      // Use ext2-specific write_inode function
+      if (m->ops->write_inode) {
+        m->ops->write_inode(ip);
+      }
+    } else {
+      // Use xv6 native truncate function
+      itrunc(ip);
+      ip->type = 0;
+      iupdate(ip);
+    }
     ip->valid = 0;
 
     releasesleep(&ip->lock);

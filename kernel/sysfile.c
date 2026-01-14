@@ -381,7 +381,15 @@ sys_open(void)
   f->writable = (omode & O_WRONLY) || (omode & O_RDWR);
 
   if((omode & O_TRUNC) && ip->type == T_FILE){
-    itrunc(ip);
+    // Check if this inode belongs to a mounted non-xv6 filesystem (e.g., ext2)
+    struct mount* m = get_mount(ip->dev);
+    if (m && m->type == FS_EXT2 && m->ops && m->ops->truncate_inode) {
+      // Use filesystem-specific truncate_inode function
+      m->ops->truncate_inode(ip);
+    } else {
+      // Use xv6 native truncate function
+      itrunc(ip);
+    }
   }
 
   iunlock(ip);

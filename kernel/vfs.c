@@ -152,11 +152,11 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
     }
     
     // Print superblock information for debugging
-    printf("ext2: s_magic=0x%x\n", sb->s_magic);
-    printf("ext2: s_inodes_per_group=%d, s_blocks_per_group=%d\n", 
-           sb->s_inodes_per_group, sb->s_blocks_per_group);
-    printf("ext2: s_first_data_block=%d, s_log_block_size=%d\n", 
-           sb->s_first_data_block, sb->s_log_block_size);
+    // printf("ext2: s_magic=0x%x\n", sb->s_magic);
+    // printf("ext2: s_inodes_per_group=%d, s_blocks_per_group=%d\n", 
+    //        sb->s_inodes_per_group, sb->s_blocks_per_group);
+    // printf("ext2: s_first_data_block=%d, s_log_block_size=%d\n", 
+    //        sb->s_first_data_block, sb->s_log_block_size);
     
     // Allocate memory for superblock and copy it
     m->ext2_sb = kalloc();
@@ -208,8 +208,8 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
     memmove(m->ext2_gd, gd_bp->data, sizeof(struct ext2_group_desc));
     
     // Print group descriptor information for debugging
-    printf("ext2: bg_block_bitmap=%d, bg_inode_bitmap=%d, bg_inode_table=%d\n", 
-           m->ext2_gd->bg_block_bitmap, m->ext2_gd->bg_inode_bitmap, m->ext2_gd->bg_inode_table);
+    // printf("ext2: bg_block_bitmap=%d, bg_inode_bitmap=%d, bg_inode_table=%d\n", 
+    //        m->ext2_gd->bg_block_bitmap, m->ext2_gd->bg_inode_bitmap, m->ext2_gd->bg_inode_table);
     
     brelse(gd_bp);
     brelse(bp);
@@ -271,6 +271,20 @@ umount_fs(char* mountpoint)
     return -1;
   }
   
+  // Save root inode pointer
+  struct inode* root = m->root;
+  
+  release(&mount_lock);
+  
+  // Release root inode first (this calls truncate, which needs get_mount to work)
+  // Must do this before removing from mount list so get_mount() can find it
+  if (root) {
+    iput(root);
+  }
+  
+  // Now remove from mount list and cleanup
+  acquire(&mount_lock);
+  
   // Remove from list
   if (prev) {
     prev->next = m->next;
@@ -279,11 +293,6 @@ umount_fs(char* mountpoint)
   }
   
   release(&mount_lock);
-  
-  // Release resources
-  if (m->root) {
-    iput(m->root);
-  }
   
   // ext2 specific cleanup
   if (m->type == FS_EXT2) {

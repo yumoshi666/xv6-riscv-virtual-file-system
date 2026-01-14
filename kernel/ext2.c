@@ -224,8 +224,8 @@ void ext2_calc_inode_loc(uint dev, uint inum, struct ext2_super_block* sb,
   *block_off = (rel % blk_size);
   
   // Debug information
-  printf("ext2_calc_inode_loc: inum=%d, group_no=%d, group_inum=%d, inode_table=%d, blk_size=%d, rel=%d, block_no=%d, block_off=%d\n", 
-         inum, *group_no, *group_inum, inode_table, blk_size, rel, *block_no, *block_off);
+  // printf("ext2_calc_inode_loc: inum=%d, group_no=%d, group_inum=%d, inode_table=%d, blk_size=%d, rel=%d, block_no=%d, block_off=%d\n", 
+  //        inum, *group_no, *group_inum, inode_table, blk_size, rel, *block_no, *block_off);
 }
 
 /**
@@ -277,21 +277,21 @@ struct ext2_inode* ext2_read_ext2_inode(uint dev, uint inum) {
  */
 void ext2_to_xv6_inode(struct ext2_inode* ei, struct inode* ip) {
   // Convert file type from ext2 to xv6 format
-  printf("ext2_to_xv6_inode: inum=%d, ei->i_mode=0x%x\n", ip->inum, ei->i_mode);
+  // printf("ext2_to_xv6_inode: inum=%d, ei->i_mode=0x%x\n", ip->inum, ei->i_mode);
   
   // Special handling for root inode (inum=2)
   if (ip->inum == 2 && (ei->i_mode & 0xF000) == 0) {
     // This is likely the root directory, manually set it to directory type
-    printf("ext2_to_xv6_inode: special handling for root inode, setting type T_DIR (1)\n");
+    // printf("ext2_to_xv6_inode: special handling for root inode, setting type T_DIR (1)\n");
     ip->type = T_DIR;
   } else if (ei->i_mode & 0x4000) { // directory
-    printf("ext2_to_xv6_inode: setting type T_DIR (1)\n");
+    // printf("ext2_to_xv6_inode: setting type T_DIR (1)\n");
     ip->type = T_DIR;
   } else if (ei->i_mode & 0x8000) { // regular file
-    printf("ext2_to_xv6_inode: setting type T_FILE (2)\n");
+    // printf("ext2_to_xv6_inode: setting type T_FILE (2)\n");
     ip->type = T_FILE;
   } else {
-    printf("ext2_to_xv6_inode: setting type T_DEVICE (3)\n");
+    // printf("ext2_to_xv6_inode: setting type T_DEVICE (3)\n");
     ip->type = T_DEVICE;
   }
   
@@ -456,19 +456,19 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
   uint blk_size = ext2_get_block_size(dp->dev);
   
   // Debug information
-  printf("ext2_add_dir_entry: dp->inum=%d, name=%s, inum=%d, blk_size=%d\n", dp->inum, name, inum, blk_size);
+  // printf("ext2_add_dir_entry: dp->inum=%d, name=%s, inum=%d, blk_size=%d\n", dp->inum, name, inum, blk_size);
   
   // Ensure directory inode is valid
   if (dp->type != T_DIR) {
-    printf("ext2_add_dir_entry: not a directory\n");
+    // printf("ext2_add_dir_entry: not a directory\n");
     return -1;
   }
   
   // Check if this directory is empty (size == 0) or has invalid size
-  printf("ext2_add_dir_entry: checking if directory is empty or invalid size\n");
-  printf("ext2_add_dir_entry: dp->size=%d, blk_size=%d, dp->size %% blk_size=%d\n", dp->size, blk_size, dp->size % blk_size);
+  // printf("ext2_add_dir_entry: checking if directory is empty or invalid size\n");
+  // printf("ext2_add_dir_entry: dp->size=%d, blk_size=%d, dp->size %% blk_size=%d\n", dp->size, blk_size, dp->size % blk_size);
   if (dp->size == 0 || dp->size % blk_size != 0) {
-    printf("ext2_add_dir_entry: initializing empty directory\n");
+    // printf("ext2_add_dir_entry: initializing empty directory\n");
     // This is an empty directory or has invalid size, we need to initialize it
     // Allocate a new block for the directory
     struct buf* bp = 0;
@@ -476,7 +476,7 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
     
     // Use ext2_balloc to allocate a free block
     addr = ext2_balloc(dp->dev);
-    printf("ext2_add_dir_entry: allocated block addr=%d\n", addr);
+    // printf("ext2_add_dir_entry: allocated block addr=%d\n", addr);
     if (addr == 0) return -1;
     
     bp = bread(dp->dev, addr);
@@ -492,7 +492,7 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
     de->name_len = 1;
     de->file_type = 2; // directory type
     de->name[0] = '.';
-    printf("ext2_add_dir_entry: added '.' entry, rec_len=%d\n", de->rec_len);
+    // printf("ext2_add_dir_entry: added '.' entry, rec_len=%d\n", de->rec_len);
     
     // Add the '..' entry (parent directory)
     uint dotdot_off = de->rec_len;
@@ -504,42 +504,42 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
     de->file_type = 2; // directory type
     de->name[0] = '.';
     de->name[1] = '.';
-    printf("ext2_add_dir_entry: added '..' entry, rec_len=%d\n", de->rec_len);
+    // printf("ext2_add_dir_entry: added '..' entry, rec_len=%d\n", de->rec_len);
     
     // Write the block back to disk
-    printf("ext2_add_dir_entry: writing directory block to disk\n");
+    // printf("ext2_add_dir_entry: writing directory block to disk\n");
     log_write(bp);
     brelse(bp);
     
     // Update the directory inode (dp is already locked by the caller)
-    printf("ext2_add_dir_entry: updating directory inode\n");
+    // printf("ext2_add_dir_entry: updating directory inode\n");
     dp->size = blk_size;
     dp->addrs[0] = addr;
     
     // Write the inode back to disk via log system
-    printf("ext2_add_dir_entry: writing inode back to disk\n");
+    // printf("ext2_add_dir_entry: writing inode back to disk\n");
     ext2_write_inode(dp);
     
     // Now we can add the new entry
-    printf("ext2_add_dir_entry: initializing done, starting to add new entry\n");
+    // printf("ext2_add_dir_entry: initializing done, starting to add new entry\n");
     off = 0;
   }
   
-  printf("ext2_add_dir_entry: entering main loop, off=%d, dp->size=%d\n", off, dp->size);
+  // printf("ext2_add_dir_entry: entering main loop, off=%d, dp->size=%d\n", off, dp->size);
   while (off < dp->size) {
-    printf("ext2_add_dir_entry: loop iteration, off=%d\n", off);
+    // printf("ext2_add_dir_entry: loop iteration, off=%d\n", off);
     uint lbn = off / blk_size;
     uint bo = off % blk_size;
     if (lbn >= NDIRECT) {
-      printf("ext2_add_dir_entry: too many direct blocks\n");
+      // printf("ext2_add_dir_entry: too many direct blocks\n");
       return -1; // simple implementation: only direct blocks
     }
     uint addr = dp->addrs[lbn];
     if (addr == 0) {
-      printf("ext2_add_dir_entry: invalid block address\n");
+      // printf("ext2_add_dir_entry: invalid block address\n");
       return -1;
     }
-    printf("ext2_add_dir_entry: reading block addr=%d\n", addr);
+    // printf("ext2_add_dir_entry: reading block addr=%d\n", addr);
     struct buf* bp = bread(dp->dev, addr);
     if (bp == 0) return -1;
 
@@ -548,16 +548,16 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
     int valid_entries = 0;
     
     // Traverse all directory entries in this block
-    printf("ext2_add_dir_entry: traversing directory entries, offset=%d, remaining=%d\n", offset, remaining);
+    // printf("ext2_add_dir_entry: traversing directory entries, offset=%d, remaining=%d\n", offset, remaining);
     while (offset < blk_size && remaining >= 8) {
-      printf("ext2_add_dir_entry: entry iteration, offset=%d, remaining=%d\n", offset, remaining);
+      // printf("ext2_add_dir_entry: entry iteration, offset=%d, remaining=%d\n", offset, remaining);
       struct ext2_dir_entry* de = (struct ext2_dir_entry*)(bp->data + offset);
       
       // Check if this is a valid directory entry
-      printf("ext2_add_dir_entry: de->rec_len=%d\n", de->rec_len);
+      // printf("ext2_add_dir_entry: de->rec_len=%d\n", de->rec_len);
       if (de->rec_len == 0 || de->rec_len > remaining || de->rec_len < 8) {
         // Invalid directory entry, break out of loop
-        printf("ext2_add_dir_entry: invalid directory entry, breaking loop\n");
+        // printf("ext2_add_dir_entry: invalid directory entry, breaking loop\n");
         break;
       }
       
@@ -696,15 +696,15 @@ static struct inode* ext2_alloc_inode(uint dev, short type) {
   // Minimal inode allocation on ext2: scan inode bitmap of group 0
   struct mount* m = get_mount(dev);
   if (m == 0 || m->type != FS_EXT2 || m->ext2_sb == 0 || m->ext2_gd == 0) {
-    printf("ext2_alloc_inode: invalid mount or ext2 metadata\n");
+    // printf("ext2_alloc_inode: invalid mount or ext2 metadata\n");
     return 0;
   }
-  printf("ext2_alloc_inode: dev=%d, type=%d\n", dev, type);
+  // printf("ext2_alloc_inode: dev=%d, type=%d\n", dev, type);
   uint32 inodes_per_group = m->ext2_sb->s_inodes_per_group;
   uint32 bitmap_block = m->ext2_gd->bg_inode_bitmap;
   struct buf* bp = bread(dev, bitmap_block);
   if (bp == 0) {
-    printf("ext2_alloc_inode: failed to read bitmap block\n");
+    // printf("ext2_alloc_inode: failed to read bitmap block\n");
     return 0;
   }
   int found = -1;
@@ -721,7 +721,7 @@ static struct inode* ext2_alloc_inode(uint dev, short type) {
     }
   }
   if (found < 0) {
-    printf("ext2_alloc_inode: no free inodes found\n");
+    // printf("ext2_alloc_inode: no free inodes found\n");
     brelse(bp);
     return 0;
   }
@@ -729,10 +729,10 @@ static struct inode* ext2_alloc_inode(uint dev, short type) {
   log_write(bp);
   brelse(bp);
   uint inum = found + 1; // ext2 inodes are 1-based
-  printf("ext2_alloc_inode: allocated inode %d\n", inum);
+  // printf("ext2_alloc_inode: allocated inode %d\n", inum);
   struct inode* ip = iget(dev, inum);
   if (ip == 0) {
-    printf("ext2_alloc_inode: iget failed\n");
+    // printf("ext2_alloc_inode: iget failed\n");
     return 0;
   }
   ilock(ip);
@@ -744,7 +744,7 @@ static struct inode* ext2_alloc_inode(uint dev, short type) {
   iunlock(ip);
   // Write to ext2 inode table
   ext2_write_inode(ip);
-  printf("ext2_alloc_inode: success, inode=%d\n", inum);
+  // printf("ext2_alloc_inode: success, inode=%d\n", inum);
   return ip;
 }
 
@@ -785,8 +785,7 @@ static void ext2_write_inode(struct inode* ip) {
   // Get the ext2 super block
   struct ext2_super_block* sb = ext2_get_superblock(ip->dev);
   if (sb == 0) {
-    // Not an ext2 file system, use xv6's implementation
-    iupdate(ip);
+    // Not an ext2 file system or file system is being unmounted, do nothing
     return;
   }
   
@@ -818,9 +817,44 @@ static void ext2_write_inode(struct inode* ip) {
  * @param ip pointer to the inode to truncate
  */
 static void ext2_truncate_inode(struct inode* ip) {
-  // For now, use xv6's truncate implementation
-  // TODO: Implement real ext2 truncate
-  itrunc(ip);
+  // Real ext2 truncate implementation
+  int i, j;
+  uint blockno;
+  
+  // Only proceed if this is a valid ext2 inode
+  struct mount* m = get_mount(ip->dev);
+  if (m == 0 || m->type != FS_EXT2) {
+    return;
+  }
+  
+  // Release all direct blocks
+  for (i = 0; i < NDIRECT; i++) {
+    if (ip->addrs[i]) {
+      blockno = ip->addrs[i];
+      ext2_bfree(ip->dev, blockno);
+      ip->addrs[i] = 0;
+    }
+  }
+  
+  // Release all indirect blocks
+  if (ip->addrs[NDIRECT]) {
+    struct buf* bp = bread(ip->dev, ip->addrs[NDIRECT]);
+    if (bp) {
+      uint* a = (uint*)bp->data;
+      for (j = 0; j < NINDIRECT; j++) {
+        if (a[j]) {
+          ext2_bfree(ip->dev, a[j]);
+        }
+      }
+      brelse(bp);
+    }
+    ext2_bfree(ip->dev, ip->addrs[NDIRECT]);
+    ip->addrs[NDIRECT] = 0;
+  }
+  
+  // Update inode size and write back to disk
+  ip->size = 0;
+  ext2_write_inode(ip);
 }
 
 /**

@@ -1420,7 +1420,69 @@ for (int i = 0; files_to_clean[i] != 0; i++) {
 - 保持文件系统的整洁性
 - 提高了测试程序的易用性
 
-## 8.10 总结
+### 8.10 问题10："panic: freeing free block"错误
+
+**现象**：执行`umount /mnt`命令后，系统出现`panic: freeing free block`错误，导致崩溃
+
+**详细分析**：
+1. **问题定位**：通过调试发现，错误发生在`iput`函数调用`itrunc`释放inode的块时
+2. **根因分析**：
+   - 当`umount_fs`调用`iput(root)`释放根inode时，会检查inode的引用计数和链接数
+   - 如果inode不再被使用且链接数为0，会调用`truncate_inode`释放其占用的块
+   - 但在`umount_fs`函数中，先将挂载点从挂载列表中移除，然后才调用`iput(root)`
+   - 这导致`get_mount(ip->dev)`返回NULL，使得`iput`函数执行xv6原生的`itrunc`而非ext2的`ext2_truncate_inode`
+   - `itrunc`使用xv6的`bfree`函数释放块，而不是ext2的`ext2_bfree`函数
+   - 由于块管理机制不同，xv6的`bfree`尝试释放ext2文件系统的块，导致了"freeing free block"错误
+
+**解决方法**：
+修改`umount_fs`函数，调整操作顺序：
+1. 先调用`iput(root)`释放根inode，此时挂载点仍在挂载列表中
+2. 然后再将挂载点从挂载列表中移除并清理资源
+
+**代码实现**：
+```c
+// 修复前的umount_fs函数流程
+// 1. 移除挂载点
+// 2. 调用iput(root)
+
+// 修复后的umount_fs函数流程
+// 1. 调用iput(root)（此时挂载点仍在列表中，get_mount()可正常工作）
+// 2. 移除挂载点
+// 3. 清理资源
+```
+
+**核心代码修改**：
+```c
+// 修复后的umount_fs函数
+int umount_fs(char* mountpoint) {
+  // ... 查找挂载点 ...
+  
+  // 保存根inode指针
+  struct inode* root = m->root;
+  
+  release(&mount_lock);
+  
+  // 1. 先释放根inode，此时挂载点仍在列表中，get_mount()可正常工作
+  if (root) {
+    iput(root);
+  }
+  
+  // 2. 再移除挂载点并清理资源
+  acquire(&mount_lock);
+  // ... 移除挂载点 ...
+  release(&mount_lock);
+  
+  // ... 清理资源 ...
+}
+```
+
+**修改效果**：
+- 成功解决了"panic: freeing free block"错误
+- 确保在释放inode时调用正确的文件系统特定函数
+- 维护了VFS层的正确调用流程
+- 提高了系统的稳定性和可靠性
+
+## 8.11 总结
 
 在开发过程中，我遇到了多个技术挑战，但通过仔细分析和调试，都成功解决了这些问题。这些问题的解决过程让我学到了很多系统级编程的知识，提高了我的问题解决能力。同时，我也学会了如何在有限的时间内，采用合理的设计和实现策略，完成项目目标。
 
