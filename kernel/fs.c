@@ -755,17 +755,7 @@ namex(char *path, int nameiparent, char *name)
         ip = idup(m->root);
         iunlockput(old_ip);
         
-        // If we're looking for the parent directory and there's more path, we need to return the mount root
-        if (nameiparent && *next_path != '\0') {
-          // We've found the parent directory (/mnt), now process the remaining path to get the final name
-          char final_name[DIRSIZ];
-          skipelem(next_path, final_name);
-          // Set the name to the final component and return the mount root
-          memmove(name, final_name, DIRSIZ);
-          return ip;
-        }
-        
-        // Update path for next iteration
+        // Update path for next iteration and continue processing
         path = next_path;
         continue;
       }
