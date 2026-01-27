@@ -332,24 +332,32 @@ struct mount*
 get_mount_by_path(char* path)
 {
   struct mount* m;
+  struct mount* best_match = 0;
+  int best_match_len = 0;
   
   acquire(&mount_lock);
   
-  // For now, return the first mount point for any path
-  // TODO: Implement proper path matching
+  // Traverse all mount points to find the best match
   for (m = mounts; m; m = m->next) {
-    // Check if the path matches the mount point
-    // For simplicity, we'll just check if the path contains the mount point
-    // This is not a proper implementation, but it will work for our test
-    if (strncmp(path, "/mnt", 4) == 0) {
-      release(&mount_lock);
-      return m;
+    int mount_len = strlen(m->mountpoint);
+    
+    // Check if the path starts with the mount point
+    if (strncmp(path, m->mountpoint, mount_len) == 0) {
+      // Ensure the match is at a path boundary
+      // Either the mount point is the entire path, or the next character is '/'
+      if (path[mount_len] == '\0' || path[mount_len] == '/') {
+        // Choose the longest matching mount point (for nested mounts)
+        if (mount_len > best_match_len) {
+          best_match = m;
+          best_match_len = mount_len;
+        }
+      }
     }
   }
   
   release(&mount_lock);
   
-  return 0;
+  return best_match;
 }
 
 // xv6 file system operations implementation

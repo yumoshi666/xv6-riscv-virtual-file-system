@@ -127,6 +127,8 @@ make qemu
 
 ### 3. 执行测试
 
+#### 3.1 使用默认 /mnt 挂载点测试
+
 在xv6 shell中执行以下命令：
 
 ```bash
@@ -154,6 +156,40 @@ test3
 # 卸载文件系统
 umount /mnt
 ```
+
+#### 3.2 测试路径匹配功能
+
+本项目实现了真正的路径检测功能，支持在任意路径上挂载文件系统：
+
+```bash
+# 创建自定义挂载点
+mkdir /mymount
+
+# 在自定义路径挂载文件系统
+mount /dev/vda1 /mymount ext2
+
+# 手动创建和访问文件（测试路径匹配）
+echo "test path matching" > /mymount/test.txt
+cat /mymount/test.txt
+
+# 测试目录操作
+mkdir /mymount/test_dir
+echo "test dir" > /mymount/test_dir/file.txt
+cat /mymount/test_dir/file.txt
+
+# 卸载文件系统
+umount /mymount
+```
+
+#### 3.3 测试说明
+
+**注意**：test1、test2、test3 程序硬编码了 `/mnt` 路径，因此它们会始终尝试访问 `/mnt` 下的文件。要在其他挂载点测试，需要手动创建和访问文件。
+
+**路径匹配功能特点**：
+- 支持在任意路径上挂载文件系统
+- 正确处理路径边界，避免部分匹配
+- 支持嵌套挂载点
+- 自动选择最长匹配的挂载点
 
 ## 测试说明
 
