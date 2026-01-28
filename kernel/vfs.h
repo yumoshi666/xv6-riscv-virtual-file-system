@@ -32,6 +32,13 @@ struct fs_ops {
   int (*dirlink)(struct inode* dp, char* name, uint inum);
 };
 
+// Free block list structure
+typedef struct free_block_list {
+  uint* blocks;    // Array of free block numbers
+  int count;       // Current number of free blocks
+  int capacity;    // Array capacity
+} free_block_list_t;
+
 // Mount point structure
 struct mount {
   struct spinlock lock;      // mount point lock
@@ -44,7 +51,10 @@ struct mount {
   struct mount* next;        // next mount point
   // ext2 specific fields
   struct ext2_super_block* ext2_sb;  // ext2 super block
-  struct ext2_group_desc* ext2_gd;    // ext2 group descriptors
+  struct ext2_group_desc* ext2_gd;    // ext2 group descriptors (for group 0)
+  struct ext2_group_desc* ext2_gds;   // ext2 group descriptors (for all groups)
+  uint ext2_group_count;              // number of block groups
+  free_block_list_t free_blocks;      // free block list
 };
 
 // File system type registration

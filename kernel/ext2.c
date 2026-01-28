@@ -82,56 +82,93 @@ void ext2_brelse(struct buf* bp) {
  */
 uint ext2_balloc(uint dev) {
   struct mount* m = get_mount(dev);
-  if (m == 0 || m->type != FS_EXT2 || m->ext2_sb == 0 || m->ext2_gd == 0) {
+  if (m == 0 || m->type != FS_EXT2 || m->ext2_sb == 0) {
     return 0;
   }
   
-  struct ext2_super_block* sb = m->ext2_sb;
-  struct ext2_group_desc* gd = m->ext2_gd;
-  
-  // Get the block bitmap for group 0
-  uint32 bitmap_block = gd->bg_block_bitmap;
-  struct buf* bp = bread(dev, bitmap_block);
-  if (bp == 0) return 0;
-  
-  // Scan the bitmap for a free block
-  // Start from block 0 to find any free block
-  int found = -1;
-  int start = 0;
-  uint32 blocks_per_group = sb->s_blocks_per_group;
-  
-  for (uint i = start; i < blocks_per_group; i++) {
-    uint byte = i / 8;
-    uint bit = i % 8;
-    if ((bp->data[byte] & (1 << bit)) == 0) {
-      // Found a free block
-      bp->data[byte] |= (1 << bit);
-      found = i;
-      break;
+  // 先检查空闲块列表
+  if (m->free_blocks.count > 0) {
+    uint blockno = m->free_blocks.blocks[--m->free_blocks.count];
+    
+    // 清零块
+    struct buf* zbp = bread(dev, blockno);
+    if (zbp != 0) {
+      memset(zbp->data, 0, BSIZE);
+      log_write(zbp);
+      brelse(zbp);
     }
+    
+    return blockno;
   }
   
-  if (found < 0) {
+  // 列表为空时，使用块位图扫描
+  struct ext2_super_block* sb = m->ext2_sb;
+  
+  // 扫描所有块组
+  for (uint group = 0; group < m->ext2_group_count; group++) {
+    struct ext2_group_desc* current_gd;
+    
+    // 优先使用 ext2_gds，如果不可用则使用 ext2_gd (向后兼容)
+    if (m->ext2_gds) {
+      current_gd = &m->ext2_gds[group];
+    } else if (m->ext2_gd && group == 0) {
+      current_gd = m->ext2_gd;
+    } else {
+      continue;
+    }
+    
+    // 检查是否有空闲块
+    if (current_gd->bg_free_blocks_count == 0) {
+      continue; // 跳过无空闲块的块组
+    }
+    
+    // Get the block bitmap for current group
+    uint32 bitmap_block = current_gd->bg_block_bitmap;
+    struct buf* bp = bread(dev, bitmap_block);
+    if (bp == 0) continue;
+    
+    // Scan the bitmap for a free block
+    int found = -1;
+    int start = 0;
+    uint32 blocks_per_group = sb->s_blocks_per_group;
+    
+    for (uint i = start; i < blocks_per_group; i++) {
+      uint byte = i / 8;
+      uint bit = i % 8;
+      if ((bp->data[byte] & (1 << bit)) == 0) {
+        // Found a free block
+        bp->data[byte] |= (1 << bit);
+        found = i;
+        break;
+      }
+    }
+    
+    if (found >= 0) {
+      // Write the modified bitmap back to disk via log system
+      log_write(bp);
+      brelse(bp);
+      
+      // Calculate the absolute block number
+      uint32 blockno = group * sb->s_blocks_per_group + found;
+      
+      // Zero the newly allocated block
+      struct buf* zbp = bread(dev, blockno);
+      if (zbp != 0) {
+        memset(zbp->data, 0, BSIZE);
+        log_write(zbp);
+        brelse(zbp);
+      }
+      
+      // Update free blocks count
+      current_gd->bg_free_blocks_count--;
+      
+      return blockno;
+    }
+    
     brelse(bp);
-    return 0;
   }
   
-  // Write the modified bitmap back to disk via log system
-  log_write(bp);
-  brelse(bp);
-  
-  // Calculate the absolute block number (only group 0 supported for now)
-  uint32 blockno = found;
-  
-  // Zero the newly allocated block
-  struct buf* zbp = bread(dev, blockno);
-  if (zbp != 0) {
-    memset(zbp->data, 0, BSIZE);
-    log_write(zbp);
-    brelse(zbp);
-  }
-  
-  return blockno;
+  return 0; // No free blocks found
 }
 
 /**
@@ -141,28 +178,52 @@ uint ext2_balloc(uint dev) {
  */
 void ext2_bfree(uint dev, uint blockno) {
   struct mount* m = get_mount(dev);
-  if (m == 0 || m->type != FS_EXT2 || m->ext2_gd == 0) {
+  if (m == 0 || m->type != FS_EXT2 || m->ext2_sb == 0) {
     return;
   }
   
-  struct ext2_group_desc* gd = m->ext2_gd;
+  struct ext2_super_block* sb = m->ext2_sb;
   
-  // Get the block bitmap for group 0
-  uint32 bitmap_block = gd->bg_block_bitmap;
+  // 计算块组和组内偏移
+  uint group = blockno / sb->s_blocks_per_group;
+  uint offset = blockno % sb->s_blocks_per_group;
+  
+  // 检查块组是否有效
+  if (group >= m->ext2_group_count) {
+    return;
+  }
+  
+  // 获取当前块组的描述符
+  struct ext2_group_desc* current_gd;
+  if (m->ext2_gds) {
+    current_gd = &m->ext2_gds[group];
+  } else if (m->ext2_gd && group == 0) {
+    current_gd = m->ext2_gd;
+  } else {
+    return;
+  }
+  
+  // 先将块添加到空闲块列表
+  if (m->free_blocks.count < m->free_blocks.capacity) {
+    m->free_blocks.blocks[m->free_blocks.count++] = blockno;
+  }
+  
+  // 然后更新块位图
+  uint32 bitmap_block = current_gd->bg_block_bitmap;
   struct buf* bp = bread(dev, bitmap_block);
   if (bp == 0) return;
   
-  // Calculate the bit position in the bitmap (only group 0 supported for now)
-  uint32 group_block = blockno;
-  
-  uint byte = group_block / 8;
-  uint bit = group_block % 8;
+  uint byte = offset / 8;
+  uint bit = offset % 8;
   
   // Clear the bit in the bitmap
   if ((bp->data[byte] & (1 << bit)) != 0) {
     bp->data[byte] &= ~(1 << bit);
     // Write the modified bitmap back to disk
-    bwrite(bp);
+    log_write(bp);
+    
+    // Update free blocks count
+    current_gd->bg_free_blocks_count++;
   }
   
   brelse(bp);

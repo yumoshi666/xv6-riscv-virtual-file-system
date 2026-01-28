@@ -148,7 +148,8 @@ UPROGS=\
 	$U/_dorphan\
 	$U/_test1\
 	$U/_test2\
-	$U/_test3
+	$U/_test3\
+	$U/_test4
 
 # Add test files to the file system
 TEST_FILES = user/tests/test1.txt user/hello.c

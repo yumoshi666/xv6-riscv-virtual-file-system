@@ -112,6 +112,12 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
   // Initialize ext2 specific fields to NULL
   m->ext2_sb = 0;
   m->ext2_gd = 0;
+  m->ext2_gds = 0;
+  m->ext2_group_count = 0;
+  // Initialize free block list
+  m->free_blocks.blocks = 0;
+  m->free_blocks.count = 0;
+  m->free_blocks.capacity = 0;
   strncpy(m->devname, devname, sizeof(m->devname));
   m->devname[sizeof(m->devname)-1] = '\0';
   strncpy(m->mountpoint, mountpoint, sizeof(m->mountpoint));
@@ -211,6 +217,39 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
     // printf("ext2: bg_block_bitmap=%d, bg_inode_bitmap=%d, bg_inode_table=%d\n", 
     //        m->ext2_gd->bg_block_bitmap, m->ext2_gd->bg_inode_bitmap, m->ext2_gd->bg_inode_table);
     
+    // Calculate number of block groups
+    m->ext2_group_count = (sb->s_blocks_count + sb->s_blocks_per_group - 1) / sb->s_blocks_per_group;
+    
+    // Allocate memory for all group descriptors
+    m->ext2_gds = kalloc();
+    if (m->ext2_gds == 0) {
+      brelse(gd_bp);
+      kfree(m->ext2_gd);
+      kfree(m->ext2_sb);
+      brelse(bp);
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
+    
+    // Copy group descriptors (for now, just copy the first one)
+    memmove(m->ext2_gds, gd_bp->data, sizeof(struct ext2_group_desc));
+    
+    // Initialize free block list
+    m->free_blocks.capacity = 1024; // Initial capacity
+    m->free_blocks.blocks = kalloc();
+    if (m->free_blocks.blocks == 0) {
+      brelse(gd_bp);
+      kfree(m->ext2_gds);
+      kfree(m->ext2_gd);
+      kfree(m->ext2_sb);
+      brelse(bp);
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
+    m->free_blocks.count = 0;
+    
     brelse(gd_bp);
     brelse(bp);
   }
@@ -299,8 +338,14 @@ umount_fs(char* mountpoint)
     if (m->ext2_gd) {
       kfree(m->ext2_gd);
     }
+    if (m->ext2_gds) {
+      kfree(m->ext2_gds);
+    }
     if (m->ext2_sb) {
       kfree(m->ext2_sb);
+    }
+    if (m->free_blocks.blocks) {
+      kfree(m->free_blocks.blocks);
     }
   }
   
@@ -339,20 +384,70 @@ get_mount_by_path(char* path)
   
   // Traverse all mount points to find the best match
   for (m = mounts; m; m = m->next) {
-    int mount_len = strlen(m->mountpoint);
+    // 清理路径中的多余斜杠
+    char clean_path[128];
+    char* cp = clean_path;
+    char* p = path;
     
-    // Check if the path starts with the mount point
-    if (strncmp(path, m->mountpoint, mount_len) == 0) {
+    // 处理绝对路径
+    if (*p == '/') {
+      *cp++ = '/';
+      p++;
+    }
+    
+    // 复制路径，移除多余的斜杠
+    while (*p) {
+      if (*p != '/' || (cp > clean_path && *(cp-1) != '/')) {
+        *cp++ = *p;
+      }
+      p++;
+    }
+    *cp = '\0';
+    
+    // 清理挂载点路径中的多余斜杠
+    char clean_mountpoint[128];
+    char* cmp = clean_mountpoint;
+    char* mp = m->mountpoint;
+    
+    // 处理绝对路径
+    if (*mp == '/') {
+      *cmp++ = '/';
+      mp++;
+    }
+    
+    // 复制路径，移除多余的斜杠
+    while (*mp) {
+      if (*mp != '/' || (cmp > clean_mountpoint && *(cmp-1) != '/')) {
+        *cmp++ = *mp;
+      }
+      mp++;
+    }
+    *cmp = '\0';
+    
+    int clean_mount_len = strlen(clean_mountpoint);
+    
+    // Check if the cleaned path starts with the cleaned mount point
+    if (strncmp(clean_path, clean_mountpoint, clean_mount_len) == 0) {
       // Ensure the match is at a path boundary
       // Either the mount point is the entire path, or the next character is '/'
-      if (path[mount_len] == '\0' || path[mount_len] == '/') {
+      if (clean_path[clean_mount_len] == '\0' || clean_path[clean_mount_len] == '/') {
         // Choose the longest matching mount point (for nested mounts)
-        if (mount_len > best_match_len) {
+        if (clean_mount_len > best_match_len) {
           best_match = m;
-          best_match_len = mount_len;
+          best_match_len = clean_mount_len;
         }
       }
     }
+  }
+  
+  // 添加文件系统类型提示
+  if (best_match) {
+    char* fs_name = best_match->type == FS_XV6 ? "xv6" : "ext2";
+    printf("VFS: Path '%s' matches mount point '%s' (type: %s)\n", 
+           path, best_match->mountpoint, fs_name);
+  } else {
+    // 没有找到挂载点，默认为xv6文件系统
+    printf("VFS: Path '%s' accessing xv6 file system (no mount point)\n", path);
   }
   
   release(&mount_lock);

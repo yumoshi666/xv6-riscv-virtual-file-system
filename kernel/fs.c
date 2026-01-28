@@ -727,16 +727,41 @@ namex(char *path, int nameiparent, char *name)
 {
   struct inode *ip;
   struct mount* m;
+  char full_path[128];
+  char* full_path_ptr;
+  int in_mounted_fs = 0;
+  int path_checked = 0;
 
   if(*path == '/')
     ip = iget(ROOTDEV, ROOTINO);
   else
     ip = idup(myproc()->cwd);
 
+  full_path[0] = '\0';
+  full_path_ptr = full_path;
+
   while(1) {
     char* next_path = skipelem(path, name);
     if (next_path == 0) {
       break;
+    }
+    
+    // 构建完整路径（只在第一次时构建）
+    if (!path_checked) {
+      if (*path == '/') {
+        full_path_ptr = full_path;
+        *full_path_ptr++ = '/';
+        path++;
+      }
+      
+      char* p = path;
+      while (p < next_path && *p) {
+        if (*p != '/' || (full_path_ptr > full_path && *(full_path_ptr-1) != '/')) {
+          *full_path_ptr++ = *p;
+        }
+        p++;
+      }
+      *full_path_ptr = '\0';
     }
     
     ilock(ip);
@@ -745,30 +770,33 @@ namex(char *path, int nameiparent, char *name)
       return 0;
     }
     
-    // Check if this directory entry is a mount point
-    if (namecmp(name, "mnt") == 0) {
-      // This is a mount point, get the mount
-      m = get_mount_by_path("/mnt");
+    // 检查挂载点（只在未进入挂载文件系统时检查一次）
+    if (!in_mounted_fs && !path_checked) {
+      m = get_mount_by_path(full_path);
       if (m != 0) {
-        // Switch to the mounted file system's root inode
         struct inode* old_ip = ip;
         ip = idup(m->root);
         iunlockput(old_ip);
         
-        // Update path for next iteration and continue processing
+        in_mounted_fs = 1;
+        path_checked = 1;
+        
+        // 构建剩余路径
+        full_path_ptr = full_path;
+        *full_path_ptr++ = '/';
+        
         path = next_path;
         continue;
       }
     }
     
-    // Check if we need to stop at the parent directory
+    path_checked = 1;
+    
     if(nameiparent && *next_path == '\0'){
-      // Stop one level early, we've found the parent directory
       iunlock(ip);
       return ip;
     }
     
-    // Look up the next directory entry
     struct inode* next;
     if((next = dirlookup(ip, name, 0)) == 0){
       iunlockput(ip);
@@ -777,7 +805,6 @@ namex(char *path, int nameiparent, char *name)
     iunlockput(ip);
     ip = next;
     
-    // Update path for next iteration
     path = next_path;
   }
   if(nameiparent){
