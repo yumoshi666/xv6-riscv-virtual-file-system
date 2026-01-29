@@ -200,7 +200,10 @@ int ext2_find_inum(struct inode* dp, char* name, uint* inum, uint* out_off);
  * @param inum inode number of the file or directory
  * @return 0 on success, -1 on error
  */
-int ext2_add_dir_entry(struct inode* dp, char* name, uint inum);
+int ext2_add_dir_entry(struct inode* dp, char* name, uint inum, uint parent_inum);
+
+// Initialize a freshly created directory with '.' and '..'
+int ext2_init_dir(struct inode* dp, uint parent_inum);
 
 // -------------------------- ext2 File System Operations -------------------------- //
 

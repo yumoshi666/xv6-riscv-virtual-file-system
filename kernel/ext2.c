@@ -870,9 +870,58 @@ static struct inode* ext2_alloc_inode(uint dev, short type) {
  * @param ip pointer to the inode to free
  */
 static void ext2_free_inode(struct inode* ip) {
-  // For now, use xv6's inode freeing implementation
-  // TODO: Implement real ext2 inode freeing
-  iput(ip);
+  struct mount* m = get_mount(ip->dev);
+  if (m == 0 || m->type != FS_EXT2 || m->ext2_sb == 0 || m->ext2_gds == 0) {
+    return;
+  }
+
+  uint32 inodes_per_group = m->ext2_sb->s_inodes_per_group;
+  if (inodes_per_group == 0)
+    return;
+
+  if (ip->inum == 0)
+    return;
+
+  // Reserved inodes in group 0 should not be freed
+  if (ip->inum <= 11)
+    return;
+
+  uint group = (ip->inum - 1) / inodes_per_group;
+  uint idx_in_group = (ip->inum - 1) % inodes_per_group;
+  if (group >= m->ext2_group_count)
+    return;
+
+  struct ext2_group_desc* gd = &m->ext2_gds[group];
+  uint32 bitmap_block = gd->bg_inode_bitmap;
+  struct buf* bp = bread(ip->dev, bitmap_block);
+  if (bp == 0)
+    return;
+
+  uint byte = idx_in_group / 8;
+  uint bit = idx_in_group % 8;
+
+  if (bp->data[byte] & (1 << bit)) {
+    bp->data[byte] &= ~(1 << bit);
+    log_write(bp);
+
+    if (gd->bg_free_inodes_count < 0xFFFF)
+      gd->bg_free_inodes_count++;
+    if (m->ext2_sb->s_free_inodes_count < 0xFFFFFFFF)
+      m->ext2_sb->s_free_inodes_count++;
+  }
+  brelse(bp);
+
+  // Clear on-disk inode bytes for hygiene
+  struct ext2_super_block* sb = m->ext2_sb;
+  uint group_no, group_inum, block_no, block_off;
+  ext2_calc_inode_loc(ip->dev, ip->inum, sb, &group_no, &group_inum, &block_no, &block_off);
+  struct buf* ibp = ext2_bread(ip->dev, block_no);
+  if (ibp) {
+    uint inode_size = ext2_get_inode_size(ip->dev);
+    memset(ibp->data + block_off, 0, inode_size);
+    log_write(ibp);
+    ext2_brelse(ibp);
+  }
 }
 
 /**

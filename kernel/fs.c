@@ -375,6 +375,9 @@ iput(struct inode *ip)
       if (m->ops->write_inode) {
         m->ops->write_inode(ip);
       }
+      if (m->ops && m->ops->free_inode) {
+        m->ops->free_inode(ip);
+      }
     } else {
       // Use xv6 native truncate function
       itrunc(ip);
