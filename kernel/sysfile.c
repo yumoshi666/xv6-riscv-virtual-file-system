@@ -16,6 +16,7 @@
 #include "file.h"
 #include "fcntl.h"
 #include "vfs.h"
+#include "ext2.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -306,23 +307,33 @@ create(char *path, short type, short major, short minor)
   else
     iupdate(ip);
 
-  if(type == T_DIR){  // Create . and .. entries.
-    // No ip->nlink++ for ".": avoid cyclic ref count.
-    if(dirlink(ip, ".", ip->inum) < 0 || dirlink(ip, "..", dp->inum) < 0)
-      goto fail;
+  if(type == T_DIR){
+    if (m && m->type == FS_EXT2) {
+      if (ext2_init_dir(ip, dp->inum) < 0)
+        goto fail;
+    } else {
+      // No ip->nlink++ for ".": avoid cyclic ref count.
+      if(dirlink(ip, ".", ip->inum) < 0 || dirlink(ip, "..", dp->inum) < 0)
+        goto fail;
+    }
   }
 
-  if(dirlink(dp, name, ip->inum) < 0)
+  int linkrc = -1;
+  if (m && m->ops && m->ops->dirlink)
+    linkrc = m->ops->dirlink(dp, name, ip->inum);
+  else
+    linkrc = dirlink(dp, name, ip->inum);
+  if(linkrc < 0)
     goto fail;
+
+  if(type == T_DIR){
+    dp->nlink++;  // for ".."
+  }
 
   // Write the directory inode back to disk
   if (m && m->ops && m->ops->write_inode) {
     m->ops->write_inode(dp);
   } else {
-    if(type == T_DIR){
-      // now that success is guaranteed:
-      dp->nlink++;  // for ".."
-    }
     iupdate(dp);
   }
 

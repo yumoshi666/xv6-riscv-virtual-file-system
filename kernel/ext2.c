@@ -510,7 +510,7 @@ static inline uint ext2_ideal_rec_len(uint name_len) {
   return (len + 3) & ~3;   // 4-byte alignment
 }
 
-int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
+int ext2_add_dir_entry(struct inode* dp, char* name, uint inum, uint parent_inum) {
   uint off = 0;
   uint name_len = strlen(name);
   uint need = ext2_ideal_rec_len(name_len);
@@ -560,7 +560,8 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
     uint dotdot_off = de->rec_len;
     de = (struct ext2_dir_entry*)(bp->data + dotdot_off);
     // For root directory, parent is itself; for others, we need to get parent inode
-    de->inode = (dp->inum == 2) ? 2 : 1; // root's parent is itself, others use inode 1 as placeholder
+    uint dotdot_inum = parent_inum ? parent_inum : dp->inum;
+    de->inode = dotdot_inum;
     de->rec_len = blk_size - dotdot_off; // remaining space in the block
     de->name_len = 2;
     de->file_type = 2; // directory type
@@ -675,27 +676,34 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
       return 0;
     }
     
-    // If this block has no valid entries, reinitialize it
+    // If this block has no valid entries, reinitialize it with '.' and '..'
     if (valid_entries == 0) {
       memset(bp->data, 0, blk_size);
-      
-      // Add the '.' entry (current directory)
+
       struct ext2_dir_entry* de = (struct ext2_dir_entry*)bp->data;
-      de->inode = dp->inum; // current directory inode number
-      de->rec_len = ext2_ideal_rec_len(1); // '.' name length is 1
+      de->inode = dp->inum;
+      de->rec_len = ext2_ideal_rec_len(1);
       de->name_len = 1;
-      de->file_type = 2; // directory type
+      de->file_type = 2;
       de->name[0] = '.';
-      
-      // Add the new entry after '.'
-      uint new_off = de->rec_len;
+
+      uint dotdot_off = de->rec_len;
+      de = (struct ext2_dir_entry*)(bp->data + dotdot_off);
+      de->inode = parent_inum ? parent_inum : dp->inum;
+      de->rec_len = ext2_ideal_rec_len(2);
+      de->name_len = 2;
+      de->file_type = 2;
+      de->name[0] = '.';
+      de->name[1] = '.';
+
+      uint new_off = dotdot_off + de->rec_len;
       de = (struct ext2_dir_entry*)(bp->data + new_off);
       de->inode = inum;
       de->rec_len = blk_size - new_off;
       de->name_len = name_len;
       de->file_type = 1;
       memmove(de->name, name, name_len);
-      
+
       log_write(bp);
       brelse(bp);
       return 0;
@@ -733,8 +741,8 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
       brelse(bp);
       
       // Update the directory inode (dp is already locked by the caller)
-      dp->size = blk_size;
-      dp->addrs[0] = addr;
+      dp->addrs[lbn] = addr;
+      dp->size += blk_size;
       
       // Write the inode back to disk via log system
       ext2_write_inode(dp);
@@ -744,6 +752,45 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
   }
   
   return -1;
+}
+
+// Initialize an empty directory with '.' and '..'
+int ext2_init_dir(struct inode* dp, uint parent_inum) {
+  uint blk_size = ext2_get_block_size(dp->dev);
+  if (dp->size != 0) {
+    return -1;
+  }
+
+  uint addr = ext2_balloc(dp->dev);
+  if (addr == 0) return -1;
+
+  struct buf* bp = bread(dp->dev, addr);
+  if (bp == 0) return -1;
+
+  memset(bp->data, 0, blk_size);
+
+  struct ext2_dir_entry* dot = (struct ext2_dir_entry*)bp->data;
+  dot->inode = dp->inum;
+  dot->rec_len = ext2_ideal_rec_len(1);
+  dot->name_len = 1;
+  dot->file_type = 2;
+  dot->name[0] = '.';
+
+  struct ext2_dir_entry* dotdot = (struct ext2_dir_entry*)(bp->data + dot->rec_len);
+  dotdot->inode = parent_inum ? parent_inum : dp->inum;
+  dotdot->rec_len = blk_size - dot->rec_len;
+  dotdot->name_len = 2;
+  dotdot->file_type = 2;
+  dotdot->name[0] = '.';
+  dotdot->name[1] = '.';
+
+  log_write(bp);
+  brelse(bp);
+
+  dp->addrs[0] = addr;
+  dp->size = blk_size;
+  ext2_write_inode(dp);
+  return 0;
 }
 
 // -------------------------- File System Operations -------------------------- //
@@ -1181,8 +1228,31 @@ static int ext2_dirlink(struct inode* dp, char* name, uint inum) {
     return dirlink(dp, name, inum);
   }
   
+  // Try to discover real parent from existing '..' if present
+  uint parent_inum = dp->inum;
+  if (dp->size >= 8 && dp->addrs[0] != 0) {
+    uint blk_size = ext2_get_block_size(dp->dev);
+    struct buf* bp = bread(dp->dev, dp->addrs[0]);
+    if (bp) {
+      uint offset = 0;
+      uint remaining = blk_size;
+      while (remaining >= 8) {
+        struct ext2_dir_entry* de = (struct ext2_dir_entry*)(bp->data + offset);
+        if (de->rec_len == 0 || de->rec_len > remaining)
+          break;
+        if (de->inode != 0 && de->name_len == 2 && de->name[0] == '.' && de->name[1] == '.') {
+          parent_inum = de->inode;
+          break;
+        }
+        offset += de->rec_len;
+        remaining -= de->rec_len;
+      }
+      brelse(bp);
+    }
+  }
+
   // Add the directory entry
-  return ext2_add_dir_entry(dp, name, inum);
+  return ext2_add_dir_entry(dp, name, inum, parent_inum);
 }
 
 // -------------------------- File System Operations Initialization -------------------------- //
