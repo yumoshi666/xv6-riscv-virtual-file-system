@@ -17,7 +17,7 @@ struct mount;    // mount point structure
 #define EXT2_SUPER_MAGIC       0xEF53          // ext2 file system magic number
 #define EXT2_MIN_BLOCK_SIZE    1024            // minimum block size in bytes
 #define EXT2_SUPER_BLOCK_OFFSET 1024           // offset of super block in bytes
-// On-disk ext2 inode size is 128 bytes for classic ext2
+// Default on-disk ext2 inode size (will be overridden by superblock if present)
 #define EXT2_DISK_INODE_SIZE   128
 #define EXT2_INODES_PER_BLOCK  (EXT2_MIN_BLOCK_SIZE / EXT2_DISK_INODE_SIZE)  // number of inodes per block
 
@@ -42,7 +42,22 @@ struct ext2_super_block {
   uint16 s_mnt_count;            // number of times the file system has been mounted
   uint16 s_max_mnt_count;        // maximum number of mounts before checking
   uint16 s_magic;                // magic number (EXT2_SUPER_MAGIC)
-  // ... other fields omitted for simplicity
+  // The following fields are needed to know on-disk inode size (rev 1+)
+  uint16 s_state;                // file system state
+  uint16 s_errors;               // behaviour when detecting errors
+  uint16 s_minor_rev_level;      // minor revision level
+  uint32 s_lastcheck;            // time of last check
+  uint32 s_checkinterval;        // max time between checks
+  uint32 s_creator_os;           // OS
+  uint32 s_rev_level;            // Revision level
+  uint16 s_def_resuid;           // Default uid for reserved blocks
+  uint16 s_def_resgid;           // Default gid for reserved blocks
+  uint32 s_first_ino;            // First non-reserved inode
+  uint16 s_inode_size;           // Size of inode structure
+  uint16 s_block_group_nr;       // Block group # of this superblock
+  uint32 s_feature_compat;       // Compatible feature set
+  uint32 s_feature_incompat;     // Incompatible feature set
+  uint32 s_feature_ro_compat;    // Readonly-compatible feature set
 } __attribute__((packed));        // ensure no padding
 
 // ext2 block group descriptor

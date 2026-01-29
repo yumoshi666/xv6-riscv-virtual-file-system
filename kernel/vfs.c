@@ -189,59 +189,58 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
       gdt_block = 1;
     }
     
-    // Read group descriptors
-    struct buf* gd_bp = bread(dev, gdt_block);
-    if (gd_bp == 0) {
-      kfree(m->ext2_sb);
-      brelse(bp);
-      kfree(m);
-      iput(mount_inode);
-      return 0;
-    }
-    
-    // Allocate memory for group descriptors and copy
-    m->ext2_gd = kalloc();
-    if (m->ext2_gd == 0) {
-      brelse(gd_bp);
-      kfree(m->ext2_sb);
-      brelse(bp);
-      kfree(m);
-      iput(mount_inode);
-      return 0;
-    }
-    
-    // Only copy the first group descriptor (we only support group 0 for simplicity)
-    memmove(m->ext2_gd, gd_bp->data, sizeof(struct ext2_group_desc));
-    
-    // Print group descriptor information for debugging
-    // printf("ext2: bg_block_bitmap=%d, bg_inode_bitmap=%d, bg_inode_table=%d\n", 
-    //        m->ext2_gd->bg_block_bitmap, m->ext2_gd->bg_inode_bitmap, m->ext2_gd->bg_inode_table);
-    
     // Calculate number of block groups
     m->ext2_group_count = (sb->s_blocks_count + sb->s_blocks_per_group - 1) / sb->s_blocks_per_group;
-    
-    // Allocate memory for all group descriptors
-    m->ext2_gds = kalloc();
-    if (m->ext2_gds == 0) {
-      brelse(gd_bp);
-      kfree(m->ext2_gd);
-      kfree(m->ext2_sb);
+
+    // Calculate how many bytes/blocks the GDT occupies (using xv6 BSIZE blocks)
+    uint gdt_bytes = m->ext2_group_count * sizeof(struct ext2_group_desc);
+    uint gdt_blocks = (gdt_bytes + BSIZE - 1) / BSIZE;
+
+    // ext2 metadata we cache must fit into one page from kalloc
+    if (gdt_bytes > PGSIZE) {
       brelse(bp);
+      kfree(m->ext2_sb);
       kfree(m);
       iput(mount_inode);
       return 0;
     }
-    
-    // Copy group descriptors (for now, just copy the first one)
-    memmove(m->ext2_gds, gd_bp->data, sizeof(struct ext2_group_desc));
-    
+
+    // Allocate space for all group descriptors
+    m->ext2_gds = kalloc();
+    if (m->ext2_gds == 0) {
+      brelse(bp);
+      kfree(m->ext2_sb);
+      kfree(m);
+      iput(mount_inode);
+      return 0;
+    }
+
+    // Read and copy the entire GDT
+    for (uint i = 0; i < gdt_blocks; i++) {
+      struct buf* gd_bp = bread(dev, gdt_block + i);
+      if (gd_bp == 0) {
+        kfree(m->ext2_gds);
+        kfree(m->ext2_sb);
+        brelse(bp);
+        kfree(m);
+        iput(mount_inode);
+        return 0;
+      }
+      uint copied = i * BSIZE;
+      uint remaining = gdt_bytes - copied;
+      uint chunk = remaining < BSIZE ? remaining : BSIZE;
+      memmove(((char*)m->ext2_gds) + copied, gd_bp->data, chunk);
+      brelse(gd_bp);
+    }
+
+    // Keep a convenience pointer to group 0 descriptor
+    m->ext2_gd = &m->ext2_gds[0];
+
     // Initialize free block list
     m->free_blocks.capacity = 1024; // Initial capacity
     m->free_blocks.blocks = kalloc();
     if (m->free_blocks.blocks == 0) {
-      brelse(gd_bp);
       kfree(m->ext2_gds);
-      kfree(m->ext2_gd);
       kfree(m->ext2_sb);
       brelse(bp);
       kfree(m);
@@ -250,7 +249,6 @@ mount_fs(uint dev, char* devname, enum fs_type type, char* mountpoint)
     }
     m->free_blocks.count = 0;
     
-    brelse(gd_bp);
     brelse(bp);
   }
   
@@ -335,11 +333,11 @@ umount_fs(char* mountpoint)
   
   // ext2 specific cleanup
   if (m->type == FS_EXT2) {
-    if (m->ext2_gd) {
-      kfree(m->ext2_gd);
-    }
     if (m->ext2_gds) {
       kfree(m->ext2_gds);
+    } else if (m->ext2_gd) {
+      // ext2_gd would only be non-null without ext2_gds in old code paths
+      kfree(m->ext2_gd);
     }
     if (m->ext2_sb) {
       kfree(m->ext2_sb);

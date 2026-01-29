@@ -57,6 +57,14 @@ uint ext2_get_block_size(uint dev) {
   return 1024 << sb->s_log_block_size;
 }
 
+// Get on-disk inode size (ext2 rev >= 1 supports larger inodes like 256 bytes)
+static inline uint ext2_get_inode_size(uint dev) {
+  struct ext2_super_block* sb = ext2_get_superblock(dev);
+  if (sb && sb->s_inode_size)
+    return sb->s_inode_size;
+  return EXT2_DISK_INODE_SIZE;
+}
+
 /**
  * Write a block to the ext2 file system
  * @param bp buffer containing the block to write
@@ -106,21 +114,12 @@ uint ext2_balloc(uint dev) {
   
   // 扫描所有块组
   for (uint group = 0; group < m->ext2_group_count; group++) {
-    struct ext2_group_desc* current_gd;
-    
-    // 优先使用 ext2_gds，如果不可用则使用 ext2_gd (向后兼容)
-    if (m->ext2_gds) {
-      current_gd = &m->ext2_gds[group];
-    } else if (m->ext2_gd && group == 0) {
-      current_gd = m->ext2_gd;
-    } else {
-      continue;
+    if (m->ext2_gds == 0) {
+      break;
     }
+    struct ext2_group_desc* current_gd = &m->ext2_gds[group];
     
-    // 检查是否有空闲块
-    if (current_gd->bg_free_blocks_count == 0) {
-      continue; // 跳过无空闲块的块组
-    }
+    // 提示性检查 free count；即使为 0 也继续扫描位图，避免计数不一致导致漏扫
     
     // Get the block bitmap for current group
     uint32 bitmap_block = current_gd->bg_block_bitmap;
@@ -136,7 +135,6 @@ uint ext2_balloc(uint dev) {
       uint byte = i / 8;
       uint bit = i % 8;
       if ((bp->data[byte] & (1 << bit)) == 0) {
-        // Found a free block
         bp->data[byte] |= (1 << bit);
         found = i;
         break;
@@ -148,8 +146,8 @@ uint ext2_balloc(uint dev) {
       log_write(bp);
       brelse(bp);
       
-      // Calculate the absolute block number
-      uint32 blockno = group * sb->s_blocks_per_group + found;
+      // Calculate the absolute block number (account for first data block offset)
+      uint32 blockno = sb->s_first_data_block + group * sb->s_blocks_per_group + found;
       
       // Zero the newly allocated block
       struct buf* zbp = bread(dev, blockno);
@@ -159,8 +157,9 @@ uint ext2_balloc(uint dev) {
         brelse(zbp);
       }
       
-      // Update free blocks count
-      current_gd->bg_free_blocks_count--;
+      // Update free blocks count (best-effort, may be stale on disk)
+      if (current_gd->bg_free_blocks_count > 0)
+        current_gd->bg_free_blocks_count--;
       
       return blockno;
     }
@@ -184,24 +183,20 @@ void ext2_bfree(uint dev, uint blockno) {
   
   struct ext2_super_block* sb = m->ext2_sb;
   
-  // 计算块组和组内偏移
-  uint group = blockno / sb->s_blocks_per_group;
-  uint offset = blockno % sb->s_blocks_per_group;
+  // 计算块组和组内偏移（考虑 first_data_block 偏移）
+  if (blockno < sb->s_first_data_block)
+    return;
+  uint relative = blockno - sb->s_first_data_block;
+  uint group = relative / sb->s_blocks_per_group;
+  uint offset = relative % sb->s_blocks_per_group;
   
   // 检查块组是否有效
-  if (group >= m->ext2_group_count) {
+  if (group >= m->ext2_group_count || m->ext2_gds == 0) {
     return;
   }
   
   // 获取当前块组的描述符
-  struct ext2_group_desc* current_gd;
-  if (m->ext2_gds) {
-    current_gd = &m->ext2_gds[group];
-  } else if (m->ext2_gd && group == 0) {
-    current_gd = m->ext2_gd;
-  } else {
-    return;
-  }
+  struct ext2_group_desc* current_gd = &m->ext2_gds[group];
   
   // 先将块添加到空闲块列表
   if (m->free_blocks.count < m->free_blocks.capacity) {
@@ -270,17 +265,18 @@ void ext2_calc_inode_loc(uint dev, uint inum, struct ext2_super_block* sb,
 
   // Determine inode table start from group descriptor
   struct mount* m = get_mount(dev);
-  if (m == 0 || m->ext2_gd == 0) {
+  if (m == 0 || m->ext2_gds == 0 || *group_no >= m->ext2_group_count) {
     *block_no = 0;
     *block_off = 0;
-    return;
+    return; // cannot find mount or valid group descriptor
   }
-  // For now, support group 0 (typical for small images)
-  uint inode_table = m->ext2_gd->bg_inode_table;
-  // Get the actual block size of the ext2 file system
+  struct ext2_group_desc* gd = &m->ext2_gds[*group_no];
+  uint inode_table = gd->bg_inode_table;
+  // Get the actual block/inode size of the ext2 file system
   uint blk_size = ext2_get_block_size(dev);
+  uint inode_size = ext2_get_inode_size(dev);
   // Compute byte offset within inode table
-  uint32 rel = (*group_inum) * EXT2_DISK_INODE_SIZE;
+  uint32 rel = (*group_inum) * inode_size;
   *block_no = inode_table + (rel / blk_size);
   *block_off = (rel % blk_size);
   
@@ -312,18 +308,21 @@ struct ext2_inode* ext2_read_ext2_inode(uint dev, uint inum) {
     return 0;
   }
   
-  // Get the inode from the block (on-disk 128 bytes)
-  struct ext2_inode* ei = (struct ext2_inode*)(bp->data + block_off);
+  // Get the inode from the block
+  uint inode_size = ext2_get_inode_size(dev);
+  char* ei_raw = (char*)(bp->data + block_off);
 
-  // Allocate memory for the in-memory inode and copy only on-disk bytes
+  // Allocate memory for the in-memory inode and copy only the bytes we know
   struct ext2_inode* result = kalloc();
   if (result == 0) {
     ext2_brelse(bp);
     return 0;
   }
 
-  // Copy exactly 128 bytes from disk into our struct (fields we use reside there)
-  memmove((void*)result, (void*)ei, EXT2_DISK_INODE_SIZE);
+  // Zero the struct then copy the min(inode_size, sizeof(ext2_inode)) slice
+  memset(result, 0, sizeof(struct ext2_inode));
+  uint copy_bytes = inode_size < sizeof(struct ext2_inode) ? inode_size : sizeof(struct ext2_inode);
+  memmove((void*)result, (void*)ei_raw, copy_bytes);
   
   // Release the buffer
   ext2_brelse(bp);
@@ -756,57 +755,65 @@ int ext2_add_dir_entry(struct inode* dp, char* name, uint inum) {
 static struct inode* ext2_alloc_inode(uint dev, short type) {
   // Minimal inode allocation on ext2: scan inode bitmap of group 0
   struct mount* m = get_mount(dev);
-  if (m == 0 || m->type != FS_EXT2 || m->ext2_sb == 0 || m->ext2_gd == 0) {
-    // printf("ext2_alloc_inode: invalid mount or ext2 metadata\n");
+  if (m == 0 || m->type != FS_EXT2 || m->ext2_sb == 0 || m->ext2_gds == 0) {
     return 0;
   }
-  // printf("ext2_alloc_inode: dev=%d, type=%d\n", dev, type);
+
   uint32 inodes_per_group = m->ext2_sb->s_inodes_per_group;
-  uint32 bitmap_block = m->ext2_gd->bg_inode_bitmap;
-  struct buf* bp = bread(dev, bitmap_block);
-  if (bp == 0) {
-    // printf("ext2_alloc_inode: failed to read bitmap block\n");
-    return 0;
-  }
-  int found = -1;
-  // Skip reserved inodes (typically first 11), start from 12 for safety
-  int start = 12;
-  for (uint i = start; i < inodes_per_group; i++) {
-    uint byte = i / 8;
-    uint bit = i % 8;
-    if ((bp->data[byte] & (1 << bit)) == 0) {
-      // free inode
-      bp->data[byte] |= (1 << bit);
-      found = i;
-      break;
+  for (uint group = 0; group < m->ext2_group_count; group++) {
+    struct ext2_group_desc* gd = &m->ext2_gds[group];
+    // 即使计数为 0 也尝试扫描位图，避免计数不一致导致错判
+
+    uint32 bitmap_block = gd->bg_inode_bitmap;
+    struct buf* bp = bread(dev, bitmap_block);
+    if (bp == 0)
+      continue;
+
+    int found = -1;
+    // Skip reserved inodes only in group 0 (first ~11 are reserved)
+    uint start = (group == 0) ? 12 : 0;
+    for (uint i = start; i < inodes_per_group; i++) {
+      uint byte = i / 8;
+      uint bit = i % 8;
+      if ((bp->data[byte] & (1 << bit)) == 0) {
+        bp->data[byte] |= (1 << bit);
+        found = i;
+        break;
+      }
     }
-  }
-  if (found < 0) {
-    // printf("ext2_alloc_inode: no free inodes found\n");
+
+    if (found < 0) {
+      brelse(bp);
+      continue;
+    }
+
+    // Persist bitmap change
+    log_write(bp);
     brelse(bp);
-    return 0;
+
+    // Compute global inode number (1-based)
+    uint inum = group * inodes_per_group + found + 1;
+
+    // Update in-memory group descriptor counters
+    if (gd->bg_free_inodes_count > 0)
+      gd->bg_free_inodes_count--;
+
+    struct inode* ip = iget(dev, inum);
+    if (ip == 0) {
+      return 0;
+    }
+    ilock(ip);
+    ip->type = type;
+    ip->nlink = 1;
+    ip->size = 0;
+    memset(ip->addrs, 0, sizeof(ip->addrs));
+    ip->valid = 1;
+    iunlock(ip);
+    ext2_write_inode(ip);
+    return ip;
   }
-  // Write the modified bitmap back to disk via log system
-  log_write(bp);
-  brelse(bp);
-  uint inum = found + 1; // ext2 inodes are 1-based
-  // printf("ext2_alloc_inode: allocated inode %d\n", inum);
-  struct inode* ip = iget(dev, inum);
-  if (ip == 0) {
-    // printf("ext2_alloc_inode: iget failed\n");
-    return 0;
-  }
-  ilock(ip);
-  ip->type = type;
-  ip->nlink = 1;
-  ip->size = 0;
-  memset(ip->addrs, 0, sizeof(ip->addrs));
-  ip->valid = 1;
-  iunlock(ip);
-  // Write to ext2 inode table
-  ext2_write_inode(ip);
-  // printf("ext2_alloc_inode: success, inode=%d\n", inum);
-  return ip;
+
+  return 0;
 }
 
 /**
@@ -861,10 +868,19 @@ static void ext2_write_inode(struct inode* ip) {
   }
   
   // Get the ext2 inode from the block
-  struct ext2_inode* ei = (struct ext2_inode*)(bp->data + block_off);
-  
-  // Convert xv6 inode to ext2 inode format
-  xv6_to_ext2_inode(ip, ei);
+  uint inode_size = ext2_get_inode_size(ip->dev);
+  char* ei_raw = (char*)(bp->data + block_off);
+
+  // Clear the on-disk inode region we are about to write
+  memset(ei_raw, 0, inode_size);
+
+  // Convert xv6 inode to ext2 inode format (write into a temp struct then copy)
+  struct ext2_inode tmp;
+  memset(&tmp, 0, sizeof(struct ext2_inode));
+  xv6_to_ext2_inode(ip, &tmp);
+
+  uint copy_bytes = inode_size < sizeof(struct ext2_inode) ? inode_size : sizeof(struct ext2_inode);
+  memmove(ei_raw, &tmp, copy_bytes);
   
   // Write the block back to disk via log system
   log_write(bp);
