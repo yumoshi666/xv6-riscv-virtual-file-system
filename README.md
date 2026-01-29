@@ -120,6 +120,11 @@ VFS采用分层设计，将文件系统操作抽象为统一的接口，允许�
 4. **inode读写修复**：ext2_read_ext2_inode和ext2_write_inode按实际inode大小清零并拷贝
 5. **路径清理**：修复了路径中的多余斜杠问题，确保路径格式正确
 6. **挂载点检测**：修复了挂载点检测逻辑，确保正确识别挂载点
+7. **unlink失败修复**：修复了ext2文件系统unlink失败问题
+   - ext2_find_inum增加返回目录项偏移
+   - ext2_dirlookup将偏移写回poff
+   - sys_unlink针对ext2：只把目录项的inode字段写0，保留rec_len/name_len
+   - 使用挂载文件系统的writei进行写入
 
 ### 8. 跨文件系统文件操作
 
@@ -366,7 +371,6 @@ test4程序是一个VFS高级功能测试，包含路径检测、空闲块列表
 === 测试路径检测 ===
 VFS: Path '/mymount' accessing xv6 file system (no mount point)
 VFS: Path '/mymount' accessing xv6 file system (no mount point)
-test path detection
 测试路径匹配...
 VFS: Path '/mymount/' matches mount point '/mymount' (type: ext2)
 创建文件 /mymount/test.txt 成功
@@ -404,13 +408,13 @@ VFS: Path '/testmount/' matches mount point '/testmount' (type: ext2)
 VFS: Path '/testmount/' matches mount point '/testmount' (type: ext2)
 删除文件成功
 VFS: Path '/testmount/' matches mount point '/testmount' (type: ext2)
-unlink failed
+删除文件成功
 VFS: Path '/testmount/' matches mount point '/testmount' (type: ext2)
-unlink failed
+删除文件成功
 VFS: Path '/testmount/' matches mount point '/testmount' (type: ext2)
-unlink failed
+删除文件成功
 VFS: Path '/testmount/' matches mount point '/testmount' (type: ext2)
-unlink failed
+删除文件成功
 测试再次创建文件（使用空闲块）...
 VFS: Path '/testmount/' matches mount point '/testmount' (type: ext2)
 创建文件成功
@@ -426,8 +430,9 @@ test4 运行完成
 **说明**：
 - 测试输出中包含VFS调试信息，显示每个操作的文件系统类型
 - 批量创建文件全部成功，测试了多块分配功能
-- 删除文件部分成功，部分失败是正常的，因为可能有些文件不存在
+- 删除文件全部成功，测试了块释放到空闲列表功能
 - 再次创建文件全部成功，测试了从空闲块列表分配功能
+- 所有测试都成功通过，说明VFS高级功能工作正常
 
 ## 故障排除
 
