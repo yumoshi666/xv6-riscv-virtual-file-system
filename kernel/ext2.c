@@ -462,7 +462,7 @@ struct ext2_dir_entry* ext2_read_dir_entry(struct buf* bp, uint* offset, uint* r
  * @param name name of the file or directory to find
  * @return pointer to the directory entry, or 0 if not found
  */
-int ext2_find_inum(struct inode* dp, char* name, uint* out_inum) {
+int ext2_find_inum(struct inode* dp, char* name, uint* out_inum, uint* out_off) {
   uint off = 0;
   uint name_len = strlen(name);
   // Get the actual block size of the ext2 file system
@@ -484,6 +484,8 @@ int ext2_find_inum(struct inode* dp, char* name, uint* out_inum) {
       if (de->rec_len == 0 || de->rec_len > remaining) break;
       if (de->inode != 0 && de->name_len == name_len && strncmp(de->name, name, de->name_len) == 0) {
         *out_inum = de->inode;
+        if (out_off)
+          *out_off = off + offset;
         brelse(bp);
         return 0;
       }
@@ -1149,7 +1151,8 @@ static int ext2_dirlookup(struct inode* dp, char* name, uint* poff, struct inode
   
   // Find the inode number by name
   uint inum;
-  if (ext2_find_inum(dp, name, &inum) < 0) {
+  uint doff = 0;
+  if (ext2_find_inum(dp, name, &inum, poff ? poff : &doff) < 0) {
     return -1; // entry not found
   }
   

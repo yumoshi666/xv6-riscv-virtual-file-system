@@ -191,7 +191,7 @@ struct ext2_dir_entry* ext2_read_dir_entry(struct buf* bp, uint* offset, uint* r
  * @param name name of the file or directory to find
  * @return pointer to the directory entry, or 0 if not found
  */
-int ext2_find_inum(struct inode* dp, char* name, uint* inum);
+int ext2_find_inum(struct inode* dp, char* name, uint* inum, uint* out_off);
 
 /**
  * Add a directory entry

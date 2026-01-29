@@ -220,17 +220,38 @@ sys_unlink(void)
     goto bad;
   }
 
-  memset(&de, 0, sizeof(de));
-  if(writei(dp, 0, (uint64)&de, off, sizeof(de)) != sizeof(de))
-    panic("unlink: writei");
+  struct mount* mdp = get_mount(dp->dev);
+  if (mdp && mdp->type == FS_EXT2 && mdp->ops && mdp->ops->writei) {
+    // ext2 目录项是可变长，不能清零 rec_len；只将 inode 置 0 保留 rec_len/name_len
+    uint zero = 0;
+    int wret = mdp->ops->writei(dp, 0, (uint64)&zero, off, sizeof(zero));
+    if (wret != sizeof(zero))
+      panic("unlink: writei ext2");
+  } else {
+    memset(&de, 0, sizeof(de));
+    int wret = -1;
+    if (mdp && mdp->ops && mdp->ops->writei)
+      wret = mdp->ops->writei(dp, 0, (uint64)&de, off, sizeof(de));
+    else
+      wret = writei(dp, 0, (uint64)&de, off, sizeof(de));
+    if(wret != sizeof(de))
+      panic("unlink: writei");
+  }
   if(ip->type == T_DIR){
     dp->nlink--;
-    iupdate(dp);
+    if (mdp && mdp->ops && mdp->ops->write_inode)
+      mdp->ops->write_inode(dp);
+    else
+      iupdate(dp);
   }
   iunlockput(dp);
 
   ip->nlink--;
-  iupdate(ip);
+  // persist target inode change via filesystem ops
+  if (mdp && mdp->ops && mdp->ops->write_inode)
+    mdp->ops->write_inode(ip);
+  else
+    iupdate(ip);
   iunlockput(ip);
 
   end_op();
