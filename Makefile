@@ -152,7 +152,7 @@ UPROGS=\
 	$U/_test4
 
 # Add test files to the file system
-TEST_FILES = user/tests/test1.txt user/hello.c
+TEST_FILES = user/tests/test1.txt user/tests/hello.c
 
 fs.img: mkfs/mkfs README $(UPROGS) $(TEST_FILES)
 	mkfs/mkfs fs.img README $(UPROGS) $(TEST_FILES)
