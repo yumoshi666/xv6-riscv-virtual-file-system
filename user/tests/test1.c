@@ -51,10 +51,10 @@ int test_copy_file(const char *src, const char *dst) {
 
 
 static const char * fnames[][2] = {
-  {"/mnt/hello.c",    "/hello.c"},
-  {"/mnt/hello.c",    "/tests/hello.c"},
-  {"/hello.c",        "/mnt/hello.c"},
-  {"/tests/hello.c",  "/mnt/hello.c"}
+  {"/tests/hello.c",  "/mnt/hello.c"},  // 测试 1: xv6 子目录 → EXT2 (先执行，创建必要的文件)
+  {"/mnt/hello.c",    "/hello.c"},      // 测试 2: EXT2 → xv6
+  {"/mnt/hello.c",    "/tests/hello.c"},  // 测试 3: EXT2 → xv6 子目录
+  {"/hello.c",        "/mnt/hello.c"}     // 测试 4: xv6 → EXT2
 };
 
 // number of elements in fixed-size array

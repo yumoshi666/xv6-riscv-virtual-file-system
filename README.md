@@ -224,18 +224,13 @@ mount /dev/vda1 /mnt ext2
 # 运行跨文件系统文件复制测试1
 test1
 
-# 检查test1复制结果
-cat /mnt/test1.txt
-# 查看源文件
-cat /tests/test1.txt
-
 # 运行跨文件系统文件复制测试2（更详细的测试）
 test2
 
 # 检查test2复制结果
 cat /mnt/hello.c
 
-# 运行全面的VFS功能测试（包含反向复制、目录操作、多文件复制等）
+# 运行全面的VFS功能测试
 test3
 
 # 卸载文件系统
@@ -272,7 +267,7 @@ test4测试程序提供了对VFS高级功能的全面测试：
 
 ```bash
 # 运行test4测试
-$ test4
+test4
 ```
 
 test4会自动执行以下操作：
@@ -286,7 +281,7 @@ test4会自动执行以下操作：
 
 **注意**：test1、test2、test3 程序硬编码了 `/mnt` 路径，因此它们会始终尝试访问 `/mnt` 下的文件。要在其他挂载点测试，需要手动创建和访问文件。
 
-### 在自定义挂载点测试
+### 3.5 在自定义挂载点测试
 
 要在非 `/mnt` 挂载点测试文件系统操作，可以手动执行以下步骤：
 
@@ -316,7 +311,7 @@ test4会自动执行以下操作：
    cat /test_copy.txt
    ```
 
-**路径匹配功能特点**：
+### 3.6 路径匹配功能特点
 - 支持在任意路径上挂载文件系统
 - 正确处理路径边界，避免部分匹配
 - 支持嵌套挂载点
@@ -326,12 +321,29 @@ test4会自动执行以下操作：
 
 ### test1 - 基础跨文件系统复制测试
 
-test1程序实现了从xv6文件系统复制文件到ext2文件系统的基础功能：
-1. 从`/tests/test1.txt`读取内容
-2. 将内容写入`/mnt/test1.txt`
-3. 输出复制结果
+test1程序实现了跨文件系统文件复制的基础功能，包含4个测试用例：
+1. 从xv6文件系统的`/tests/hello.c`复制到ext2文件系统的`/mnt/hello.c`
+2. 从ext2文件系统的`/mnt/hello.c`复制到xv6文件系统的`/hello.c`
+3. 从ext2文件系统的`/mnt/hello.c`复制到xv6文件系统的`/tests/hello.c`
+4. 从xv6文件系统的`/hello.c`复制到ext2文件系统的`/mnt/hello.c`
 
-成功运行后，`/mnt/test1.txt`将包含与`/tests/test1.txt`相同的内容。
+**测试评分标准**：
+- 1分：成功打开源文件
+- 1分：成功创建目标文件
+- 3分：成功复制数据
+- **每个测试用例总分**：5分
+- **总测试用例数**：4个
+- **总分**：20分
+
+**预期输出**：
+```
+--------- test1: begin... ---------------------{
+test_copy_file(/tests/hello.c,/mnt/hello.c): succeed (score: 5)
+test_copy_file(/mnt/hello.c,/hello.c): succeed (score: 5)
+test_copy_file(/mnt/hello.c,/tests/hello.c): succeed (score: 5)
+test_copy_file(/hello.c,/mnt/hello.c): succeed (score: 5)
+--------- test1: finished (total score: 20)----}
+```
 
 ### test2 - 详细跨文件系统复制测试
 
@@ -373,29 +385,24 @@ test_cross_fs_copy(): succeed (score: 7)
 ### test3 - 全面VFS功能测试
 
 test3程序是一个全面的VFS功能测试，包含多个测试场景：
-1. **从ext2到xv6的反向复制** - 测试反向文件复制功能
-2. **ext2上的目录操作** - 测试在ext2文件系统上创建目录和文件
-3. **多个文件同时复制** - 测试同时复制多个不同大小的文件
-4. **列出ext2目录内容** - 测试ls命令在ext2文件系统上的表现
-5. **文件大小边界测试** - 测试小文件（约512字节）的处理能力（已优化，避免缓冲区耗尽）
+1. **ext2上的目录操作** - 测试在ext2文件系统上创建目录和文件
+2. **多个文件同时复制** - 测试同时复制多个不同大小的文件
+3. **列出ext2目录内容** - 测试ls命令在ext2文件系统上的表现
+4. **文件大小边界测试** - 测试小文件（约512字节）的处理能力
 
 **预期输出**：
 ```
-========== test3: 全面VFS功能测试 ==========
-
+--------- test3: begin... ---------------------{
 检查挂载点 /mnt... 成功！/mnt 已挂载
 
-=== 测试1: 从ext2到xv6的反向复制 ===
-从ext2读取文件 /mnt/test1.txt... 成功
-写入到xv6文件 /test3_reverse.txt... 成功
-验证反向复制结果... 成功！反向复制功能正常
-
-=== 测试2: ext2上的目录操作 ===
+=== 测试1: ext2上的目录操作 ===
 在ext2上创建目录 /mnt/test_dir... 成功
 在目录中创建文件 /mnt/test_dir/test_file.txt... 成功
 目录操作测试完成
 
-=== 测试3: 多个文件同时复制 ===
+test_ext2_dir_ops(): succeed (score: 3)
+
+=== 测试2: 多个文件同时复制 ===
 在xv6上创建测试文件... 成功
 复制多个文件到ext2...
   /test3_file1.txt -> /mnt/test3_file1.txt: 成功
@@ -403,25 +410,34 @@ test3程序是一个全面的VFS功能测试，包含多个测试场景：
   /test3_file3.txt -> /mnt/test3_file3.txt: 成功
 多个文件复制完成: 3/3 成功
 
-=== 测试4: 列出ext2目录内容 ===
+test_multi_file_copy(): succeed (score: 4)
+
+=== 测试3: 列出ext2目录内容 ===
 运行 'ls /mnt' 查看ext2目录内容...
-.              1 1 1024
-..             1 1 1024
-...（目录内容列表）
+.              1 2 1024
+..             1 2 1024
+lost+found     1 11 12288
+hello.c        2 13 96
+test_dir       1 14 1024
+test3_file1.tx 2 16 19
+test3_file2.tx 2 17 34
+test3_file3.tx 2 18 52
 目录列表测试完成
 
-=== 测试5: 文件大小边界测试 ===
+test_list_ext2_dir(): succeed (score: 5)
+
+=== 测试4: 文件大小边界测试 ===
 创建中文件 /mnt/test3_large.txt (约512字节)... 成功！写入了 512 字节
 验证文件大小... 成功！文件大小正确：512 字节
 
+test_file_size_boundary(): succeed (score: 4)
+
 === 清理测试文件 ===
-删除 /test3_reverse.txt: 成功
 删除 /test3_file1.txt: 成功
 删除 /test3_file2.txt: 成功
 删除 /test3_file3.txt: 成功
 
-========== test3: 测试完成 ==========
-测试结果：所有功能测试完成！
+--------- test3: finished (total score: 16)----}
 ```
 
 ### test4 - VFS高级功能测试
