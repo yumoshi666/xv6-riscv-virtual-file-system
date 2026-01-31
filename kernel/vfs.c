@@ -440,12 +440,12 @@ get_mount_by_path(char* path)
   
   // 添加文件系统类型提示
   if (best_match) {
-    char* fs_name = best_match->type == FS_XV6 ? "xv6" : "ext2";
-    printf("VFS: Path '%s' matches mount point '%s' (type: %s)\n", 
-           path, best_match->mountpoint, fs_name);
+    //char* fs_name = best_match->type == FS_XV6 ? "xv6" : "ext2";
+    //printf("VFS: Path '%s' matches mount point '%s' (type: %s)\n", 
+     ///      path, best_match->mountpoint, fs_name);
   } else {
     // 没有找到挂载点，默认为xv6文件系统
-    printf("VFS: Path '%s' accessing xv6 file system (no mount point)\n", path);
+    // printf("VFS: Path '%s' accessing xv6 file system (no mount point)\n", path);
   }
   
   release(&mount_lock);
